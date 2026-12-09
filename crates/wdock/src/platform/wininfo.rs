@@ -466,6 +466,18 @@ pub fn is_fullscreen_app(hwnd: HWND) -> bool {
         && (is_fullscreen(root) || exclusive_fullscreen())
 }
 
+/// A borderless, non-resizable window (how games present themselves, even
+/// while they switch display modes), or any window while Windows reports a
+/// Direct3D full-screen app. Such windows are never repositioned.
+pub fn is_game_like(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, WS_CAPTION, WS_THICKFRAME};
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    (style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0) || exclusive_fullscreen()
+}
+
 /// A Direct3D app holds exclusive full screen. Its window can briefly fail the
 /// geometry check while the display mode switches, for example a game set to
 /// a stretched 4:3 resolution, and showing a topmost window over it then makes
