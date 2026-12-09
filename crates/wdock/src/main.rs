@@ -35,6 +35,8 @@ pub enum Mode {
     Reload,
     /// Standalone camera preview, without starting or changing the shell.
     CameraPreview,
+    /// `--list-apps`: prints the Apps folder for the shell's launcher and exits.
+    ListApps,
 }
 
 fn parse_mode() -> Result<Mode, String> {
@@ -48,6 +50,7 @@ fn parse_mode() -> Result<Mode, String> {
             "--restore-taskbar" => Mode::RestoreTaskbar,
             "--reload" => Mode::Reload,
             "--dev-child" => Mode::DevChild,
+            "--list-apps" => Mode::ListApps,
             other => return Err(format!("unknown argument: {other}")),
         };
     }
@@ -63,11 +66,19 @@ fn main() -> ExitCode {
         }
     };
 
+    // Runs every few minutes for the launcher; keep it out of the log.
+    if mode == Mode::ListApps {
+        return match services::apps_index::print_listing() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
+
     let log_name = match mode {
         Mode::DevSupervisor => "wdock-dev.log",
         Mode::Guard => "wdock-guard.log",
         Mode::CameraPreview => "wdock-camera.log",
-        Mode::Shell | Mode::DevChild | Mode::RestoreTaskbar | Mode::Reload => "wdock.log",
+        Mode::Shell | Mode::DevChild | Mode::RestoreTaskbar | Mode::Reload | Mode::ListApps => "wdock.log",
     };
     if let Err(err) = logging::init(&paths::log_dir().join(log_name)) {
         eprintln!("failed to open log file: {err}");
@@ -85,6 +96,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Mode::Shell | Mode::DevChild => app::run(mode).map_err(Into::into),
+        Mode::ListApps => Ok(()),
     };
 
     match result {
