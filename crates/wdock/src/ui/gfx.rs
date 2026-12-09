@@ -18,7 +18,8 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+    D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
 };
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
@@ -43,6 +44,8 @@ pub struct Gfx {
     pub dwrite: IDWriteFactory,
 }
 
+const TEXTURE_CACHE_BYTES: u64 = 8 * 1024 * 1024;
+
 impl Gfx {
     pub fn new(renderer: Renderer) -> Result<Self> {
         let d3d = create_d3d_device(renderer)?;
@@ -54,7 +57,11 @@ impl Gfx {
                 D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 Some(&D2D1_FACTORY_OPTIONS::default()),
             )?;
-            let dc = factory.CreateDevice(&dxgi)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let device = factory.CreateDevice(&dxgi)?;
+            // Direct2D keeps up to 128 MB of cached textures by default; ours
+            // are a few small bars, so a smaller cache saves resident memory.
+            device.SetMaximumTextureMemory(TEXTURE_CACHE_BYTES);
+            let dc = device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetUnitMode(D2D1_UNIT_MODE_PIXELS);
             Ok(Self {
                 dxgi_factory,
@@ -87,7 +94,11 @@ fn create_d3d_device(renderer: Renderer) -> Result<ID3D11Device> {
                 None,
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                // One UI thread draws small surfaces: WARP's worker pool and
+                // the runtime's threading optimisations only cost memory here.
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT
+                    | D3D11_CREATE_DEVICE_SINGLETHREADED
+                    | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
