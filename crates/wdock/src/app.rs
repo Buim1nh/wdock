@@ -79,6 +79,9 @@ const WM_APP_LYRICS: u32 = WM_APP + 26;
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
+/// Any message handled slower than this delays clicks on the bars, tray
+/// menus included, so it is logged with what was being handled.
+const SLOW_MESSAGE: Duration = Duration::from_millis(250);
 const TIMER_REBUILD: usize = 1;
 const TIMER_RECLAIM: usize = 3;
 const TIMER_POMODORO: usize = 4;
@@ -501,9 +504,15 @@ pub fn run(mode: Mode) -> Result<()> {
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        let started = Instant::now();
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        // Window events log their own breakdown.
+        if started.elapsed() > SLOW_MESSAGE && msg.message != WM_APP_WINEVENTS {
+            log::warn!("UI thread busy for {:?} with message {:#x} (wparam {:#x}) to \"{}\"",
+                started.elapsed(), msg.message, msg.wParam.0, wininfo::class_name(msg.hwnd));
         }
     }
 
@@ -639,19 +648,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Location changes arrive continuously while a window is being
             // dragged. Wait for EVENT_SYSTEM_MOVESIZEEND before repositioning
             // it so Windows snap previews and sizing remain in control.
+            // Lap times, logged when the batch was slow, to see which step stalls.
+            let mut laps = [Duration::ZERO; 4];
             if moved && !foreground_only && !location_only {
                 enforce_hybrid();
             }
+            laps[0] = started.elapsed();
             with_shell(|shell| {
                 let windows_changed = shell.model.borrow_mut().apply(events);
+                laps[1] = started.elapsed();
                 if moved && !foreground_only && !location_only {
                     shell.update_fullscreen();
                 }
+                laps[2] = started.elapsed();
                 let tray_changed = if foreground_only || location_only {
                     false
                 } else {
                     tray_host::with_tray(|tray| tray.prune()).unwrap_or(false)
                 };
+                laps[3] = started.elapsed();
                 // Any window event can change whether a window overlaps the
                 // dock (smart auto-hide), so bars always hear about it.
                 if windows_changed || tray_changed || (moved && !location_only) {
@@ -663,7 +678,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             });
             if started.elapsed() > SLOW_EVENTS {
-                log::warn!("{count} window event(s) held the UI thread for {:?}", started.elapsed());
+                let total = started.elapsed();
+                log::warn!("{count} window event(s) held the UI thread for {total:?} (explorer check {:?}, window model {:?}, full-screen check {:?}, tray prune {:?}, bars {:?})",
+                    laps[0], laps[1] - laps[0], laps[2] - laps[1], laps[3] - laps[2], total - laps[3]);
             }
             LRESULT(0)
         }

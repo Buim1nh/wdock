@@ -540,7 +540,7 @@ impl View for TopBar {
                 let now = self.format_now();
                 std::mem::replace(&mut self.clock, now) != self.clock
             }
-            tray_strip::TIMER_TIP => self.tray.timer(id),
+            tray_strip::TIMER_TIP | tray_strip::TIMER_MENU_CHECK => self.tray.timer(id),
             _ => false,
         }
     }
