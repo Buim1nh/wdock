@@ -193,6 +193,8 @@ struct Shell {
     pending_device_lost: bool,
     /// The monitor whose bars are hidden under a full-screen app (game mode).
     fullscreen: Option<HMONITOR>,
+    /// A rebuild that waits for the full-screen app to leave.
+    deferred_rebuild: bool,
 }
 
 thread_local! {
@@ -314,9 +316,30 @@ impl Shell {
         self.fullscreen = monitor;
         popup::set_game_mode(monitor.is_some());
         if monitor.is_none() {
+            if std::mem::take(&mut self.deferred_rebuild) {
+                log::info!("running the rebuild held back during game mode");
+                request_rebuild(RebuildReason::Display);
+            }
             // Explorer gives the strip back once the full-screen app is gone.
             check_appbars_later();
         }
+    }
+
+    /// Games that run at another resolution change the display mode as they
+    /// enter full screen. Rebuilding then would create visible topmost bars
+    /// over the game, which takes it out of exclusive full screen, restores
+    /// the desktop mode and starts over. Hold the rebuild until it leaves.
+    fn rebuild_unless_game(&mut self) {
+        let foreground = unsafe { GetForegroundWindow() };
+        if self.fullscreen.is_some() || wininfo::is_fullscreen_app(foreground) {
+            if !self.deferred_rebuild {
+                log::info!("display changed under a full-screen app: rebuild deferred");
+            }
+            self.deferred_rebuild = true;
+            self.update_fullscreen();
+            return;
+        }
+        self.rebuild();
     }
 
     fn keep_foreground_below_topbar(&self, foreground: HWND) {
@@ -489,7 +512,7 @@ pub fn run(mode: Mode) -> Result<()> {
 
     SHELL.with_borrow_mut(|shell| {
         shell
-            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None })
+            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None, deferred_rebuild: false })
             .rebuild();
     });
     // Register appbars while Explorer's real Shell_TrayWnd is still the
@@ -801,7 +824,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_TIMER if wparam.0 == TIMER_REBUILD => {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_REBUILD) };
-            with_shell(Shell::rebuild);
+            with_shell(Shell::rebuild_unless_game);
             LRESULT(0)
         }
         WM_DESTROY => {

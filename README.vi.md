@@ -126,6 +126,8 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
 
 Khi có app toàn màn hình ở phía trước (game, video toàn màn hình, F11 trên trình duyệt), top bar, dock và island trên màn hình đó bị ẩn, ngừng vẽ và ngừng chạy timer. wdock cũng ngừng theo dõi việc di chuyển bên trong game, nên CPU là 0%.
 
+Game chạy exclusive fullscreen ở độ phân giải khác (ví dụ CS2/CS:GO kéo giãn 4:3 1440×960) sẽ đổi chế độ màn hình khi vào game. wdock nhận ra chúng qua trạng thái Direct3D full screen của Windows, và hoãn việc dựng lại thanh (vốn chạy mỗi khi màn hình đổi) cho tới khi game thoát, nên không có cửa sổ nào hiện đè lên game làm nó văng ra desktop.
+
 ## Cách hoạt động
 
 Explorer vẫn là shell của Windows ("chế độ lai"), wdock chạy song song với nó:

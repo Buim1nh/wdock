@@ -462,7 +462,17 @@ pub fn is_fullscreen_app(hwnd: HWND) -> bool {
     if process_id(root) == unsafe { GetCurrentProcessId() } {
         return false;
     }
-    !matches!(class_name(root).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") && is_fullscreen(root)
+    !matches!(class_name(root).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
+        && (is_fullscreen(root) || exclusive_fullscreen())
+}
+
+/// A Direct3D app holds exclusive full screen. Its window can briefly fail the
+/// geometry check while the display mode switches, for example a game set to
+/// a stretched 4:3 resolution, and showing a topmost window over it then makes
+/// it drop out of full screen and minimize.
+fn exclusive_fullscreen() -> bool {
+    use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
 /// Shows in its previous state (minimized stays minimized) without activating.

@@ -130,6 +130,8 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
 
 While a full-screen app (a game, a full-screen video, F11 in a browser) is in front, the bars and the island on that monitor are hidden and stop drawing and running timers. wdock also stops following window movement inside the game, so it uses 0% CPU.
 
+Games that run exclusive full screen at another resolution (for example CS2/CS:GO stretched to 4:3 at 1440×960) change the display mode as they start. wdock also recognises them by Windows' Direct3D full-screen state, and holds the bar rebuild that a display change normally triggers until the game leaves, so no window appears over the game and knocks it back to the desktop.
+
 ## How it works
 
 Explorer stays the Windows shell ("hybrid mode"), and wdock runs alongside it:
