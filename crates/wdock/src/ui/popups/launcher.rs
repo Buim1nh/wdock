@@ -2,8 +2,14 @@
 //! near the top of the monitor under the cursor. Type to search, arrows to
 //! move, Enter to open, Esc to close. Sign out, restart and shut down need a
 //! second Enter.
+//!
+//! Besides apps it answers calculations and unit conversions (Enter copies),
+//! switches to open windows, opens typed URLs and paths, runs "> command"
+//! lines like Win+R, and offers a web search for anything typed.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -16,8 +22,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_NEXT, VK_PRIOR, VK
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::model::config::Backdrop;
-use crate::model::search::{Candidate, Target, Tool};
-use crate::platform::launch;
+use crate::model::search::{self, Candidate, Target, Tool};
+use crate::model::windows::WindowModel;
+use crate::model::{calc, quick};
+use crate::platform::{clipboard, launch, wininfo};
 use crate::platform::session::{self, SessionAction};
 use crate::services::apps_index;
 use crate::ui::backdrop::DWM_CORNER_RADIUS;
@@ -33,6 +41,8 @@ const ROW: f32 = 46.0;
 /// A size icons ship as natively (16/24/32/48), so they stay crisp.
 const ICON: f32 = 24.0;
 const MAX_RESULTS: usize = 8;
+/// Open windows listed at most, below the apps.
+const MAX_WINDOWS: usize = 3;
 const TIMER_CARET: usize = 1;
 const CARET_MS: u32 = 530;
 
@@ -47,10 +57,11 @@ pub struct LauncherView {
     caret: bool,
     armed: Option<SessionAction>,
     bitmaps: HashMap<String, ID2D1Bitmap1>,
+    model: Option<Rc<RefCell<WindowModel>>>,
 }
 
 impl LauncherView {
-    pub fn new(monitor: RECT, scale: f32) -> Self {
+    pub fn new(monitor: RECT, scale: f32, model: Option<Rc<RefCell<WindowModel>>>) -> Self {
         let mut view = Self {
             hwnd: HWND::default(),
             monitor,
@@ -62,16 +73,64 @@ impl LauncherView {
             caret: true,
             armed: None,
             bitmaps: HashMap::new(),
+            model,
         };
         view.update_results();
         view
     }
 
     fn update_results(&mut self) {
-        self.results = apps_index::find(&self.query, MAX_RESULTS);
+        let query = self.query.trim().to_owned();
+        let mut results = Vec::new();
+        if let Some((program, args)) = quick::command(&query) {
+            let name = if args.is_empty() { program.clone() } else { format!("{program} {args}") };
+            results.push(Candidate { name, target: Target::Run(program, args) });
+        } else if !query.starts_with('>') {
+            if let Some(answer) = calc::evaluate(&query) {
+                results.push(Candidate { name: format!("= {}", answer.display), target: Target::Calc(answer.copy) });
+            }
+            if let Some(direct) = quick::direct(&query, |name| std::env::var(name).ok()) {
+                let (quick::Direct::Url(target) | quick::Direct::Path(target)) = direct;
+                results.push(Candidate { name: target.clone(), target: Target::Open(target) });
+            }
+            let windows = self.matching_windows(&query);
+            let web = !query.is_empty();
+            let room = MAX_RESULTS.saturating_sub(results.len() + windows.len() + usize::from(web));
+            results.extend(apps_index::find(&query, room));
+            results.extend(windows);
+            if web {
+                results.push(Candidate { name: format!("Search the web for \u{201C}{query}\u{201D}"), target: Target::Web(quick::web_search(&query)) });
+            }
+        }
+        self.results = results;
         self.selected = 0;
         self.hot = None;
         self.armed = None;
+    }
+
+    /// Open windows whose title or app name matches well (a substring or better).
+    fn matching_windows(&self, query: &str) -> Vec<Candidate> {
+        let query = query.to_lowercase();
+        let Some(model) = self.model.as_ref().filter(|_| query.chars().count() >= 2) else {
+            return Vec::new();
+        };
+        let model = model.borrow();
+        let mut scored: Vec<(i32, Candidate)> = model
+            .all_windows()
+            .into_iter()
+            .filter_map(|hwnd| {
+                let title = wininfo::title(hwnd);
+                let app = model.window_app_name(hwnd);
+                let by_title = search::score(&query, &title.to_lowercase());
+                let by_app = search::score(&query, &app.to_lowercase()).map(|s| s - 100);
+                let score = by_title.max(by_app).filter(|&s| s >= 300)?;
+                let name = if title.is_empty() { app.to_owned() } else { title };
+                Some((score, Candidate { name, target: Target::Window(hwnd.0 as isize) }))
+            })
+            .collect();
+        // Stable: equally good matches stay most recent first.
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        scored.into_iter().take(MAX_WINDOWS).map(|(_, c)| c).collect()
     }
 
     fn row_rect(&self, index: usize) -> D2D_RECT_F {
@@ -97,10 +156,26 @@ impl LauncherView {
                 self.selected = index;
                 return;
             }
-        apps_index::record_launch(&candidate);
+        if let Target::Calc(text) = &candidate.target {
+            if let Err(err) = clipboard::write_text(self.hwnd, text) {
+                log::warn!("could not copy the result: {err}");
+            }
+            bar::close(self.hwnd);
+            return;
+        }
+        if !candidate.is_transient() {
+            apps_index::record_launch(&candidate);
+        }
         bar::close(self.hwnd);
         match &candidate.target {
-            Target::App(target) | Target::Setting(target) => launch::open(target),
+            Target::App(target) | Target::Setting(target) | Target::Open(target) | Target::Web(target) => launch::open(target),
+            Target::Run(program, args) => launch::run(program, args),
+            Target::Window(hwnd) => {
+                if let Some(model) = &self.model {
+                    model.borrow_mut().focus(HWND(*hwnd as *mut _));
+                }
+            }
+            Target::Calc(_) => {}
             Target::Session(action) => session::perform(*action),
             Target::Tool(tool) => {
                 let mid = (self.monitor.left + self.monitor.right) / 2;
@@ -114,14 +189,23 @@ impl LauncherView {
         }
     }
 
-    fn subtitle(&self, candidate: &Candidate) -> &'static str {
-        match candidate.target {
-            Target::App(_) => "App",
-            Target::Setting(_) => "Settings",
-            Target::Session(action) if self.armed == Some(action) => "Press Enter again to confirm",
-            Target::Session(_) => "System",
-            Target::Tool(Tool::Bookmarks) => "Saved files and folders",
-            Target::Tool(Tool::Clipboard) => "Text history · kept in memory",
+    fn subtitle(&self, candidate: &Candidate) -> String {
+        match &candidate.target {
+            Target::App(_) => "App".into(),
+            Target::Setting(_) => "Settings".into(),
+            Target::Session(action) if self.armed == Some(*action) => "Press Enter again to confirm".into(),
+            Target::Session(_) => "System".into(),
+            Target::Tool(Tool::Bookmarks) => "Saved files and folders".into(),
+            Target::Tool(Tool::Clipboard) => "Text history \u{b7} kept in memory".into(),
+            Target::Calc(_) => "Calculator \u{b7} Enter to copy".into(),
+            Target::Window(hwnd) => {
+                let app = self.model.as_ref().map(|m| m.borrow().window_app_name(HWND(*hwnd as *mut _)).to_owned()).unwrap_or_default();
+                if app.is_empty() { "Switch to window".into() } else { format!("Switch to window \u{b7} {app}") }
+            }
+            Target::Open(target) if target.contains("://") || target.starts_with("mailto:") => "Open link".into(),
+            Target::Open(_) => "Open".into(),
+            Target::Run(..) => "Run command".into(),
+            Target::Web(_) => "Google".into(),
         }
     }
 
@@ -190,7 +274,7 @@ impl View for LauncherView {
         text::draw(cx, glyphs::SEARCH, &search_icon, glyph_rect, theme.text_dim);
         let text_rect = rect(glyph_rect.right, field_rect.top, field_rect.right - 12.0 * s, field_rect.bottom);
         if self.query.is_empty() {
-            text::draw(cx, "Search apps and settings", &field, text_rect, theme.text_dim);
+            text::draw(cx, "Search apps, windows, or calculate", &field, text_rect, theme.text_dim);
         } else {
             text::draw(cx, &self.query, &field, text_rect, theme.text);
         }
@@ -244,12 +328,36 @@ impl View for LauncherView {
                 Target::Setting(_) => text::draw(cx, glyphs::SETTINGS, &icon, icon_rect, fg),
                 Target::Session(action) => text::draw(cx, session_glyph(*action), &icon, icon_rect, fg),
                 Target::Tool(tool) => text::draw(cx, match tool { Tool::Bookmarks => "\u{E8A4}", Tool::Clipboard => "\u{E77F}" }, &icon, icon_rect, fg),
+                Target::Window(hwnd) => {
+                    let model = self.model.as_ref().map(|m| m.borrow());
+                    let source = model.as_ref().and_then(|m| m.window_icon(HWND(*hwnd as *mut _)));
+                    let bitmap = source.and_then(|(key, image)| {
+                        if !self.bitmaps.contains_key(&key)
+                            && let Ok(bitmap) = unsafe { cx.dc.CreateBitmapFromWicBitmap(image, None) } {
+                                self.bitmaps.insert(key.clone(), bitmap);
+                            }
+                        self.bitmaps.get(&key).cloned()
+                    });
+                    match bitmap {
+                        Some(bitmap) => unsafe {
+                            cx.dc.DrawBitmap(&bitmap, Some(&icon_rect), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                        },
+                        None => text::draw(cx, "\u{E737}", &icon, icon_rect, fg),
+                    }
+                }
+                Target::Calc(_) => text::draw(cx, "\u{E8EF}", &icon, icon_rect, fg),
+                Target::Open(target) => {
+                    let glyph = if target.contains(':') && !target.contains(":\\") { "\u{E774}" } else { "\u{E8B7}" };
+                    text::draw(cx, glyph, &icon, icon_rect, fg);
+                }
+                Target::Run(..) => text::draw(cx, "\u{E756}", &icon, icon_rect, fg),
+                Target::Web(_) => text::draw(cx, glyphs::SEARCH, &icon, icon_rect, fg),
             }
 
             let text_left = icon_rect.right + 12.0 * s;
             let text_right = row.right - 12.0 * s;
             text::draw(cx, &candidate.name, &name, rect(text_left, row.top + 4.0 * s, text_right, mid + 1.0 * s), fg);
-            text::draw(cx, self.subtitle(candidate), &detail, rect(text_left, mid, text_right, row.bottom - 5.0 * s), dim);
+            text::draw(cx, &self.subtitle(candidate), &detail, rect(text_left, mid, text_right, row.bottom - 5.0 * s), dim);
         }
     }
 
