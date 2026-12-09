@@ -111,7 +111,10 @@ pub fn refresh(target: HWND) {
         let spawned = thread::Builder::new().name("apps-index".into()).spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             let started = Instant::now();
-            match list_apps() {
+            crate::logging::mem("list start");
+            let listed = list_apps();
+            crate::logging::mem("list end");
+            match listed {
                 Ok(apps) => {
                     log::info!("indexed {} apps in {:?}", apps.len(), started.elapsed());
                     let _ = tx.send(apps);
