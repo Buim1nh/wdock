@@ -211,7 +211,12 @@ impl WindowModel {
         let pinned = self.pinned.iter().any(|p| p.matches(&window.identity));
         if !pinned && !self.apps.contains_key(&key) {
             self.clock += 1;
+            let started = std::time::Instant::now();
             let info = AppInfo::resolve(self.wic.as_ref(), &window.identity, self.icon_px, self.clock);
+            // Runs on the UI thread: a slow icon lookup delays every click meanwhile.
+            if started.elapsed() > std::time::Duration::from_millis(100) {
+                log::warn!("looking up the name and icon of {} took {:?}", window.identity.exe, started.elapsed());
+            }
             self.apps.insert(key, info);
         }
         self.windows.push(window);
