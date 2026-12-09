@@ -136,6 +136,7 @@ pub fn receive() {
         if let Ok(apps) = rx.try_recv() {
             index.apps = apps;
             index.listed_at = Some(Instant::now());
+            crate::logging::mem("apps listed");
         }
     });
 }

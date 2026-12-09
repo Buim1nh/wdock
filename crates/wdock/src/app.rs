@@ -444,6 +444,7 @@ pub fn run(mode: Mode) -> Result<()> {
     }
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()? };
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
+    crate::logging::mem("ole");
 
     let hwnd = create_main_window()?;
     MAIN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
@@ -456,6 +457,7 @@ pub fn run(mode: Mode) -> Result<()> {
     }
 
     let config = config::load();
+    crate::logging::mem("config");
     register_hotkeys(hwnd)?;
     window_model::restore_orphans();
     let max_scale = monitors::enumerate().iter().map(|m| m.scale).fold(1.0, f32::max);
@@ -465,6 +467,7 @@ pub fn run(mode: Mode) -> Result<()> {
         &pinned,
         config.dock.icon_source_size(max_scale),
     )));
+    crate::logging::mem("model");
     // Install hooks before scanning so no window slips through in between.
     let _hooks = winevents::install(hwnd);
     // Known before our tray's own TaskbarCreated broadcast comes back to us.
@@ -475,27 +478,35 @@ pub fn run(mode: Mode) -> Result<()> {
     // Before the tray exists: switching on auto-hide re-orders explorer's
     // taskbar to the top, and our tray must end up above it.
     explorer::hide_taskbar();
+    crate::logging::mem("explorer");
     services::start(hwnd);
+    crate::logging::mem("services");
     if services::portal_due() {
         unsafe { SetTimer(Some(hwnd), TIMER_PORTAL, PORTAL_SETTLE_MS, None) };
     }
     apps_index::start(hwnd);
+    crate::logging::mem("apps_index");
     if config.island.enabled {
         media::start(hwnd);
         privacy::start(hwnd);
     }
+    crate::logging::mem("media");
     model.borrow_mut().scan();
+    crate::logging::mem("scan");
     virtual_desktops::start(hwnd);
+    crate::logging::mem("vd");
 
     SHELL.with_borrow_mut(|shell| {
         shell
             .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None })
             .rebuild();
     });
+    crate::logging::mem("bars");
     // Register appbars while Explorer's real Shell_TrayWnd is still the
     // shell API's target. Forwarding appbar IPC through our tray window can
     // lose the shared-memory reply used for position negotiation.
     let tray = TrayHost::create(hwnd).inspect_err(|err| log::error!("tray host failed: {err}")).ok();
+    crate::logging::mem("tray");
     unsafe { SetTimer(Some(hwnd), TIMER_RECLAIM, RECLAIM_DELAY_MS, None) };
     log::info!("shell ready ({mode:?}); Ctrl+Alt+Shift+Q exits");
 

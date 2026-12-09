@@ -66,3 +66,26 @@ pub fn init(path: &Path) -> io::Result<()> {
     }));
     Ok(())
 }
+
+/// Private (committed, unshared) memory of this process in MB.
+pub fn private_mb() -> f64 {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters as *mut _ as *mut PROCESS_MEMORY_COUNTERS, counters.cb) };
+    if ok.is_err() { 0.0 } else { counters.PrivateUsage as f64 / 1_048_576.0 }
+}
+
+pub fn mem(stage: &str) {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    let loaded = ["Windows.UI.Xaml.dll", "StartTileData.dll", "D3D10Warp.dll", "d2d1.dll", "Windows.Storage.dll", "shell32.dll", "windowsudk.shellcommon.dll", "Windows.StateRepository.dll", "d3dcompiler_47.dll", "iertutil.dll", "icu.dll"]
+        .iter()
+        .filter(|m| {
+            let w: Vec<u16> = m.encode_utf16().chain([0]).collect();
+            unsafe { GetModuleHandleW(windows::core::PCWSTR(w.as_ptr())) }.is_ok()
+        })
+        .copied()
+        .collect::<Vec<_>>()
+        .join(",");
+    log::info!("MEM {stage}: {:.1} MB private; {loaded}", private_mb());
+}
