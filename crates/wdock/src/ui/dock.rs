@@ -8,8 +8,10 @@
 //! unless the pointer is on the dock or it is sliding in or out.
 //!
 //! Click launches, focuses, minimizes or cycles (see `activate_entry`); right
-//! click opens a menu; hovering a running app previews its windows; dragging
+//! click opens a menu; middle click opens a new window; the wheel steps through
+//! an app's windows; hovering a running app previews its windows; dragging
 //! reorders pinned apps, pins running ones, or unpins when dropped off the dock.
+//! A launching app bounces until its first new window shows up.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -69,6 +71,35 @@ const HIDE_DELAY_MS: u32 = 600;
 /// Fraction of the remaining distance covered in the original 15 ms frame.
 const EASE: f32 = 0.23;
 const SHELF_RADIUS: f32 = 14.0;
+/// One hop of the launch bounce.
+const BOUNCE_PERIOD: f32 = 0.6;
+/// Peak of a hop, as a fraction of the icon size.
+const BOUNCE_HEIGHT: f32 = 0.55;
+/// Stop bouncing for apps that never show a window (or open it elsewhere).
+const BOUNCE_LIMIT: Duration = Duration::from_secs(8);
+/// One notch of a classic mouse wheel.
+const WHEEL_NOTCH: i32 = 120;
+
+/// An app started from the dock, bouncing until a new window appears.
+struct Launch {
+    source: EntrySource,
+    windows_before: usize,
+    started: Instant,
+    /// Set once the window arrived: the bounce ends with the current hop.
+    stop_at: Option<f32>,
+}
+
+impl Launch {
+    fn elapsed(&self) -> f32 {
+        self.started.elapsed().as_secs_f32()
+    }
+
+    /// Height of the hop at `t` seconds, 0..1 (a parabola per hop).
+    fn hop(t: f32) -> f32 {
+        let phase = (t / BOUNCE_PERIOD).fract();
+        4.0 * phase * (1.0 - phase)
+    }
+}
 
 fn easing_for(elapsed: Duration) -> f32 {
     let seconds = elapsed.as_secs_f32().clamp(0.0, 0.1);
@@ -289,6 +320,9 @@ pub struct Dock {
     overlapped: bool,
     /// Hidden by the shell under a full-screen app (game mode).
     suspended: bool,
+    launch: Option<Launch>,
+    /// Wheel movement not yet worth a whole notch (precision touchpads).
+    wheel: i32,
 }
 
 impl Dock {
@@ -323,6 +357,8 @@ impl Dock {
             refresh_hz: crate::platform::monitors::refresh_hz(monitor.handle),
             overlapped: false,
             suspended: false,
+            launch: None,
+            wheel: 0,
         };
         dock.refresh();
         dock.overlapped = dock.check_overlap();
@@ -430,7 +466,7 @@ impl Dock {
         // on every mouse move blanks its swap chain and makes it flicker.
         let grown = factors.iter().map(|f| (f - 1.0) * slot).fold(0.0, f32::max);
         let max_grow = (self.magnification - 1.0) * slot;
-        let expanded = self.pointer.is_some() || self.zoom > 0.0 || self.drag.is_some();
+        let expanded = self.pointer.is_some() || self.zoom > 0.0 || self.drag.is_some() || self.launch.is_some();
         let headroom = if self.dragging() {
             slot * (REMOVE_DISTANCE + 1.0)
         } else if expanded {
@@ -580,7 +616,12 @@ impl Dock {
             AutoHide::On => true,
             AutoHide::Smart => self.overlapped,
         };
-        mode_hides && self.pointer.is_none() && self.drag.is_none() && !popup::menu_open() && !popup::preview_open()
+        mode_hides
+            && self.pointer.is_none()
+            && self.drag.is_none()
+            && self.launch.is_none()
+            && !popup::menu_open()
+            && !popup::preview_open()
     }
 
     fn reveal_target(&self) -> f32 {
@@ -593,7 +634,7 @@ impl Dock {
             (Some(p), Some(x)) if self.magnification > 1.0 && !self.dragging() => (p.x as f32 - x).abs() < 0.5,
             _ => true,
         };
-        let settled = self.zoom == self.zoom_target() && self.reveal == self.reveal_target() && pointer_settled;
+        let settled = self.zoom == self.zoom_target() && self.reveal == self.reveal_target() && pointer_settled && self.launch.is_none();
         if !settled && !self.animating && !self.hwnd.is_invalid() {
             if self.reveal <= 0.0 {
                 // Shelf first so the overlay ends up above it.
@@ -635,7 +676,8 @@ impl Dock {
             (Some(p), Some(x)) if self.magnification > 1.0 && !self.dragging() => p.x as f32 == x,
             _ => true,
         };
-        if self.zoom == zoom && self.reveal == reveal && pointer_settled {
+        self.step_launch();
+        if self.zoom == zoom && self.reveal == reveal && pointer_settled && self.launch.is_none() {
             self.animating = false;
             self.frame_clock = None;
             self.frame_time = None;
@@ -650,6 +692,49 @@ impl Dock {
         self.relayout();
         self.sync_shelf();
         true
+    }
+
+    // ---- launch bounce ----
+
+    fn start_launch(&mut self, index: usize) {
+        let entry = &self.entries[index];
+        self.launch = Some(Launch { source: entry.source.clone(), windows_before: entry.windows.len(), started: Instant::now(), stop_at: None });
+        self.relayout();
+        self.sync_shelf();
+        self.animate();
+    }
+
+    /// Ends the bounce at the end of a hop once a new window showed up, the
+    /// entry went away, or the app took too long.
+    fn step_launch(&mut self) {
+        let Some(launch) = &mut self.launch else { return };
+        let t = launch.elapsed();
+        if launch.stop_at.is_none() {
+            let arrived = match self.entries.iter().find(|e| e.source == launch.source) {
+                Some(entry) => entry.windows.len() > launch.windows_before,
+                None => true,
+            };
+            if arrived || launch.started.elapsed() > BOUNCE_LIMIT {
+                launch.stop_at = Some((t / BOUNCE_PERIOD).ceil() * BOUNCE_PERIOD);
+            }
+        }
+        if launch.stop_at.is_some_and(|end| t >= end) {
+            self.launch = None;
+            if self.pointer.is_none() {
+                self.schedule_hide();
+            }
+        }
+    }
+
+    /// Upward offset of the icon at `index`, in pixels.
+    fn bounce_offset(&self, index: usize) -> f32 {
+        match &self.launch {
+            Some(launch) if self.entries.get(index).is_some_and(|e| e.source == launch.source) => {
+                let t = launch.elapsed().min(launch.stop_at.unwrap_or(f32::MAX));
+                Launch::hop(t) * BOUNCE_HEIGHT * self.slot()
+            }
+            _ => 0.0,
+        }
     }
 
     // ---- auto-hide ----
@@ -1029,13 +1114,14 @@ impl View for Dock {
             let resting = factor < 1.005;
             if let Some(bitmap) = self.icon_bitmap(cx, index) {
                 let pad = inset * factor;
+                let lift = self.bounce_offset(index);
                 let dest = if resting {
                     // Align the requested icon bounds to device pixels.
                     let size = self.rest_px() as f32;
-                    let (left, top) = ((slot.left + pad).round(), (slot.bottom - pad - size).round());
+                    let (left, top) = ((slot.left + pad).round(), (slot.bottom - pad - size - lift).round());
                     rect(left, top, left + size, top + size)
                 } else {
-                    rect(slot.left + pad, slot.top + pad, slot.right - pad, slot.bottom - pad)
+                    rect(slot.left + pad, slot.top + pad - lift, slot.right - pad, slot.bottom - pad - lift)
                 };
                 let opacity = if dragged == Some(index) { 0.3 } else { 1.0 };
                 unsafe {
@@ -1183,7 +1269,11 @@ impl View for Dock {
                 let pressed = self.drag.take().map(|d| d.index);
                 if let Some(index) = pressed.filter(|&i| self.hit(p) == Some(i)) {
                     let entry = self.entries[index].clone();
+                    let launching = entry.windows.is_empty() && self.model.borrow().entry_launch(&entry).is_some();
                     self.model.borrow_mut().activate_entry(&entry);
+                    if launching {
+                        self.start_launch(index);
+                    }
                 }
             }
             Button::Right => {
@@ -1193,6 +1283,34 @@ impl View for Dock {
             }
         }
         true
+    }
+
+    /// Middle click: a new window of the app, like on the taskbar.
+    fn middle_click(&mut self, x: f32, y: f32) -> bool {
+        let Some(index) = self.hit(self.pointer_at(x, y)) else { return false };
+        let Some(target) = self.model.borrow().entry_launch(&self.entries[index]).map(str::to_owned) else { return false };
+        launch::open(&target);
+        self.start_launch(index);
+        true
+    }
+
+    /// Wheel over an app with windows: step through them.
+    fn wheel(&mut self, x: f32, y: f32, delta: i16) -> bool {
+        let Some(index) = self.hit(self.pointer_at(x, y)).filter(|&i| !self.entries[i].windows.is_empty()) else {
+            self.wheel = 0;
+            return false;
+        };
+        self.wheel += i32::from(delta);
+        if self.wheel.abs() < WHEEL_NOTCH {
+            return false;
+        }
+        // Rolled towards the user (negative) moves to the next window.
+        let forward = self.wheel < 0;
+        self.wheel = 0;
+        popup::hide_preview();
+        let entry = self.entries[index].clone();
+        self.model.borrow_mut().cycle_entry(&entry, forward);
+        false
     }
 
     fn timer(&mut self, id: usize) -> bool {
