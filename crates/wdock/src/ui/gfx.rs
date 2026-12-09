@@ -43,6 +43,8 @@ pub struct Gfx {
     pub dwrite: IDWriteFactory,
 }
 
+thread_local! { pub static RASTER_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }; }
+
 const TEXTURE_CACHE_BYTES: u64 = 8 * 1024 * 1024;
 
 impl Gfx {
@@ -180,11 +182,13 @@ impl Surface {
             let buffer: IDXGISurface = self.swapchain.GetBuffer(0)?;
             let target = gfx.dc.CreateBitmapFromDxgiSurface(&buffer, Some(&props))?;
             gfx.dc.SetTarget(&target);
+            let t0 = std::time::Instant::now();
             gfx.dc.BeginDraw();
             gfx.dc.Clear(Some(&D2D1_COLOR_F::default()));
             paint(&gfx.dc);
             let ended = gfx.dc.EndDraw(None, None);
             gfx.dc.SetTarget(None::<&ID2D1Image>);
+            RASTER_MS.set(t0.elapsed().as_secs_f64() * 1000.0);
             ended?;
             self.swapchain.Present(1, DXGI_PRESENT(0)).ok()
         }
