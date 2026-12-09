@@ -244,6 +244,12 @@ impl Shell {
             }));
         }
         log::info!("rebuilding bars for {} monitor(s), dark={}", monitors.len(), theme.dark);
+        let foreground = unsafe { GetForegroundWindow() };
+        let held = wininfo::is_fullscreen_app(foreground).then(|| wininfo::monitor(foreground));
+        if held.is_some() {
+            log::info!("full-screen app in front: new bars on its monitor start hidden");
+        }
+        bar::hold_hidden(held);
         for monitor in &monitors {
             let m = monitor.rect;
             if in_scope(self.config.topbar.monitors, monitor) {
@@ -279,7 +285,9 @@ impl Shell {
                 }
             }
         }
-        // New bars start visible; hide them again if a game is still in front.
+        bar::hold_hidden(None);
+        // New bars count as visible (held ones are not shown yet); suspend
+        // the ones under a game so their views stop drawing.
         self.fullscreen = None;
         self.update_fullscreen();
         check_appbars_later();

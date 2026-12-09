@@ -150,6 +150,17 @@ pub fn refresh_now(hwnd: HWND) {
 const WM_APP_COMMAND: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 11;
 const WM_APP_SUSPEND: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
 
+thread_local! {
+    static HELD_MONITOR: std::cell::Cell<Option<windows::Win32::Graphics::Gdi::HMONITOR>> = const { std::cell::Cell::new(None) };
+}
+
+/// Bars created on this monitor until `None` start hidden: a full-screen game
+/// is in front there, and even one frame of a topmost window over it takes it
+/// out of exclusive full screen. The shell suspends them right after.
+pub fn hold_hidden(monitor: Option<windows::Win32::Graphics::Gdi::HMONITOR>) {
+    HELD_MONITOR.set(monitor);
+}
+
 /// Hides (or restores) a bar for game mode; see `View::suspend`.
 pub fn suspend(hwnd: HWND, suspended: bool) {
     unsafe {
@@ -252,7 +263,7 @@ pub fn create(gfx: Rc<Gfx>, theme: Rc<Theme>, spec: BarSpec, view: Box<dyn View>
         if spec.activate {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
-        } else {
+        } else if HELD_MONITOR.get().is_none_or(|held| held != crate::platform::wininfo::monitor(hwnd)) {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
