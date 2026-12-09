@@ -20,16 +20,28 @@ pub fn open_as_admin(target: &str) {
     launch(target, true);
 }
 
+/// Runs `program` with `parameters`, as Win+R does.
+pub fn run(program: &str, parameters: &str) {
+    launch_with(program, parameters, false);
+}
+
 fn launch(target: &str, elevate: bool) {
+    launch_with(target, "", elevate);
+}
+
+fn launch_with(target: &str, parameters: &str, elevate: bool) {
     let target = target.to_owned();
+    let parameters = parameters.to_owned();
     let spawned = thread::Builder::new().name("launch".into()).spawn(move || {
         let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok() };
         let file: Vec<u16> = target.encode_utf16().chain([0]).collect();
+        let params: Vec<u16> = parameters.encode_utf16().chain([0]).collect();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC,
             lpVerb: if elevate { w!("runas") } else { PCWSTR::null() },
             lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: if parameters.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };

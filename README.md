@@ -116,7 +116,13 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
 
 ### Launcher and windows
 
-- **Launcher:** fuzzy search over installed apps (Win32 and Store) and Settings pages.
+- **Launcher:** fuzzy search over installed apps (Win32 and Store) and Settings pages. It also:
+  - **Calculates:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter copies the result.
+  - **Converts units and bases:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Length, mass, time, data, volume, speed, area and temperature.
+  - **Switches to open windows** whose title or app name matches.
+  - **Opens what you type:** a URL (`github.com`, `localhost:3000`) or a path (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
+  - **Runs commands** like Win+R: `> ping 1.1.1.1 -t`.
+  - Offers a **web search** for anything typed, as the last result. Only your browser goes online; wdock itself makes no network calls.
 - **Overview** of the current Windows desktop's windows. Click a desktop number to switch; drag an overview window to a desktop to move it.
 
 ### Tray icons

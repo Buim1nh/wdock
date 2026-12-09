@@ -373,6 +373,13 @@ impl WindowModel {
         windows.into_iter().map(|w| w.hwnd).collect()
     }
 
+    /// Every tracked window, most recently active first.
+    pub fn all_windows(&self) -> Vec<HWND> {
+        let mut windows: Vec<&TrackedWindow> = self.windows.iter().collect();
+        windows.sort_by_key(|w| std::cmp::Reverse(w.last_active));
+        windows.into_iter().map(|w| w.hwnd).collect()
+    }
+
     // ---- per-window lookups (switcher, overview, previews) ----
 
     pub fn window_app_name(&self, hwnd: HWND) -> &str {
