@@ -50,16 +50,7 @@ impl Power {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn energy_saver_notification_values_are_distinct_from_legacy_battery_saver() {
-        assert_eq!(super::energy_saver_value(0), Some(false));
-        assert_eq!(super::energy_saver_value(1), Some(true));
-        assert_eq!(super::energy_saver_value(2), Some(true));
-        assert_eq!(super::energy_saver_value(3), None);
-    }
-}
+
 
 impl Drop for Power {
     fn drop(&mut self) {
@@ -81,4 +72,15 @@ pub fn battery() -> Option<Battery> {
         plugged: status.ACLineStatus == 1,
         charging: status.BatteryFlag & BATTERY_FLAG_CHARGING != 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn energy_saver_notification_values_are_distinct_from_legacy_battery_saver() {
+        assert_eq!(super::energy_saver_value(0), Some(false));
+        assert_eq!(super::energy_saver_value(1), Some(true));
+        assert_eq!(super::energy_saver_value(2), Some(true));
+        assert_eq!(super::energy_saver_value(3), None);
+    }
 }

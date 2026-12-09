@@ -965,52 +965,7 @@ impl Dock {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn hover_motion_converges_and_stops() {
-        let mut x = 0.0;
-        for _ in 0..100 {
-            let previous = x;
-            super::smooth_pointer(&mut x, 300.0, super::easing_for(std::time::Duration::from_millis(15)));
-            assert!(x >= previous && x <= 300.0);
-            if x == 300.0 { break; }
-        }
-        assert_eq!(x, 300.0);
-    }
 
-    #[test]
-    fn easing_depends_on_elapsed_time_not_refresh_rate() {
-        fn advance(frame: std::time::Duration, count: usize) -> f32 {
-            let mut value = 0.0;
-            for _ in 0..count { value += (1.0 - value) * super::easing_for(frame); }
-            value
-        }
-        let at_60 = advance(std::time::Duration::from_nanos(16_666_667), 6);
-        let at_144 = advance(std::time::Duration::from_nanos(6_944_444), 14);
-        let expected_144 = advance(std::time::Duration::from_nanos(6_944_444), 15);
-        assert!(at_144 < at_60 && expected_144 > at_60);
-        assert!((at_60 - advance(std::time::Duration::from_nanos(8_333_333), 12)).abs() < 0.0001);
-        let at_60_full = advance(std::time::Duration::from_nanos(16_666_667), 60);
-        let at_144_full = advance(std::time::Duration::from_nanos(6_944_444), 144);
-        assert!((at_60_full - at_144_full).abs() < 0.0001);
-    }
-
-    #[test]
-    #[ignore = "queries the interactive display and high-resolution Windows timer"]
-    fn display_rate_and_frame_timer_are_available() {
-        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-        use windows::Win32::System::Threading::{CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer, TIMER_ALL_ACCESS, WaitForSingleObject};
-        let monitors = crate::platform::monitors::enumerate();
-        assert!(!monitors.is_empty());
-        for monitor in monitors { assert!((30..=360).contains(&crate::platform::monitors::refresh_hz(monitor.handle))); }
-        let timer = unsafe { CreateWaitableTimerExW(None, windows::core::PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.expect("high-resolution timer");
-        unsafe { SetWaitableTimer(timer, &-10_000, 0, None, None, false) }.expect("arm timer");
-        let result = unsafe { WaitForSingleObject(timer, 500) };
-        let _ = unsafe { CloseHandle(timer) };
-        assert_eq!(result, WAIT_OBJECT_0);
-    }
-}
 
 impl View for Dock {
     fn attach(&mut self, hwnd: HWND) {
@@ -1340,5 +1295,52 @@ impl View for Dock {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hover_motion_converges_and_stops() {
+        let mut x = 0.0;
+        for _ in 0..100 {
+            let previous = x;
+            super::smooth_pointer(&mut x, 300.0, super::easing_for(std::time::Duration::from_millis(15)));
+            assert!(x >= previous && x <= 300.0);
+            if x == 300.0 { break; }
+        }
+        assert_eq!(x, 300.0);
+    }
+
+    #[test]
+    fn easing_depends_on_elapsed_time_not_refresh_rate() {
+        fn advance(frame: std::time::Duration, count: usize) -> f32 {
+            let mut value = 0.0;
+            for _ in 0..count { value += (1.0 - value) * super::easing_for(frame); }
+            value
+        }
+        let at_60 = advance(std::time::Duration::from_nanos(16_666_667), 6);
+        let at_144 = advance(std::time::Duration::from_nanos(6_944_444), 14);
+        let expected_144 = advance(std::time::Duration::from_nanos(6_944_444), 15);
+        assert!(at_144 < at_60 && expected_144 > at_60);
+        assert!((at_60 - advance(std::time::Duration::from_nanos(8_333_333), 12)).abs() < 0.0001);
+        let at_60_full = advance(std::time::Duration::from_nanos(16_666_667), 60);
+        let at_144_full = advance(std::time::Duration::from_nanos(6_944_444), 144);
+        assert!((at_60_full - at_144_full).abs() < 0.0001);
+    }
+
+    #[test]
+    #[ignore = "queries the interactive display and high-resolution Windows timer"]
+    fn display_rate_and_frame_timer_are_available() {
+        use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer, TIMER_ALL_ACCESS, WaitForSingleObject};
+        let monitors = crate::platform::monitors::enumerate();
+        assert!(!monitors.is_empty());
+        for monitor in monitors { assert!((30..=360).contains(&crate::platform::monitors::refresh_hz(monitor.handle))); }
+        let timer = unsafe { CreateWaitableTimerExW(None, windows::core::PCWSTR::null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.expect("high-resolution timer");
+        unsafe { SetWaitableTimer(timer, &-10_000, 0, None, None, false) }.expect("arm timer");
+        let result = unsafe { WaitForSingleObject(timer, 500) };
+        let _ = unsafe { CloseHandle(timer) };
+        assert_eq!(result, WAIT_OBJECT_0);
     }
 }

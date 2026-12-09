@@ -211,9 +211,8 @@ mod tests {
         struct Restore(u32, u32);
         impl Drop for Restore {
             fn drop(&mut self) {
-                if let Ok((current, stamp)) = super::read_energy_override() {
-                    if current == self.1 { let _ = super::write_energy_override(self.0, stamp); }
-                }
+                if let Ok((current, stamp)) = super::read_energy_override()
+                    && current == self.1 { let _ = super::write_energy_override(self.0, stamp); }
             }
         }
         let restore = Restore(original, desired);
