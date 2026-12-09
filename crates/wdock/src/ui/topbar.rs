@@ -455,6 +455,15 @@ impl View for TopBar {
                 cx.theme.text_dim
             };
             text::draw(cx, &(i + 1).to_string(), &formats.small_number, pill, color);
+            if !active && count > 0
+                && let Ok(brush) = cx.gfx.brush(cx.theme.text_dim) {
+                    let dot = windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE {
+                        point: windows_numerics::Vector2 { X: (pill.left + pill.right) / 2.0, Y: pill.bottom - 2.5 * s },
+                        radiusX: 1.25 * s,
+                        radiusY: 1.25 * s,
+                    };
+                    unsafe { cx.dc.FillEllipse(&dot, &brush) };
+                }
             self.pills.push(pill);
         }
 
