@@ -160,7 +160,19 @@ pub fn search<'a>(query: &str, items: &'a [Candidate], usage: &HashMap<String, u
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
-    scored.into_iter().take(limit).map(|(_, c)| c).collect()
+    // The Settings app and its "Settings" page open the same window; list a
+    // settings page only when no app of the same name already matched.
+    let app_names: Vec<String> = scored
+        .iter()
+        .filter(|(_, c)| matches!(c.target, Target::App(_)))
+        .map(|(_, c)| c.name.to_lowercase())
+        .collect();
+    scored
+        .into_iter()
+        .filter(|(_, c)| !matches!(c.target, Target::Setting(_)) || !app_names.contains(&c.name.to_lowercase()))
+        .take(limit)
+        .map(|(_, c)| c)
+        .collect()
 }
 
 #[cfg(test)]
@@ -194,6 +206,16 @@ mod tests {
         let mut usage = HashMap::new();
         usage.insert(app("Display Fusion").usage_key(), 10);
         assert_eq!(search("dis", &items, &usage, 5)[0].name, "Display Fusion");
+    }
+
+    #[test]
+    fn settings_page_named_like_an_app_is_not_listed_twice() {
+        let mut items = vec![app("Settings")];
+        items.extend(builtins());
+        let results = search("set", &items, &HashMap::new(), 8);
+        assert_eq!(results.iter().filter(|c| c.name == "Settings").count(), 1);
+        assert!(matches!(results[0].target, Target::App(_)));
+        assert!(results.iter().any(|c| c.name == "Sound settings"));
     }
 
     #[test]
