@@ -27,6 +27,9 @@ pub struct Appearance {
     pub backdrop: Backdrop,
     /// UI font family; "auto" prefers SF Pro when installed, else Segoe UI Variable.
     pub font: String,
+    /// "system" follows the Windows accent colour, "blue" is the classic
+    /// wdock blue, or a "#RRGGBB" colour.
+    pub accent: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -186,7 +189,7 @@ pub enum DockWindows {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { theme: ThemeMode::Auto, backdrop: Backdrop::Acrylic, font: "auto".into() }
+        Self { theme: ThemeMode::Auto, backdrop: Backdrop::Acrylic, font: "auto".into(), accent: "system".into() }
     }
 }
 

@@ -25,6 +25,9 @@ const TIP_DELAY_MS: u32 = 450;
 const TIMER_MENU: usize = 51;
 /// Long enough for an app to show its own (possibly HTML) menu window.
 const MENU_WAIT_MS: u32 = 400;
+/// Fires once after a right-click to log whether the app showed its menu.
+pub const TIMER_MENU_CHECK: usize = 52;
+const MENU_CHECK_MS: u32 = 1000;
 const DRAG_THRESHOLD: f32 = 5.0;
 pub const ICON_DIP: f32 = 16.0;
 
@@ -104,6 +107,8 @@ pub struct TrayStrip {
     /// A right-click was forwarded from the overflow popup and its app may
     /// still be opening its menu.
     menu_pending: bool,
+    /// The last right-click, until `TIMER_MENU_CHECK` looks for its menu.
+    menu_check: Option<tray_host::Delivery>,
 }
 
 impl TrayStrip {
@@ -253,10 +258,13 @@ impl TrayStrip {
         };
         self.close_tip();
         self.pressed = Some((id, button));
+        // Capture both buttons: without it a release just off the icon (or
+        // off the bar) never arrives, and apps that open their menu on the
+        // button up show nothing.
+        unsafe { SetCapture(self.hwnd); }
         if button == Button::Left {
             self.drag_origin = Some((x, y));
             self.dragging = false;
-            unsafe { SetCapture(self.hwnd); }
         } else {
             tray_host::send(id, TrayInput::RightDown, self.anchor(id));
         }
@@ -268,9 +276,9 @@ impl TrayStrip {
             return false;
         };
         let ordinary_click = self.drag_origin.is_some();
+        let _ = unsafe { ReleaseCapture() };
         if pressed_button == Button::Left {
             self.drag_origin = None;
-            let _ = unsafe { ReleaseCapture() };
             if std::mem::take(&mut self.dragging) {
                 let origin = bar::screen_rect(self.hwnd);
                 let (sx, sy) = (origin.left + x.round() as i32, origin.top + y.round() as i32);
@@ -301,7 +309,10 @@ impl TrayStrip {
                 }
                 tray_host::send(id, TrayInput::LeftUp, self.anchor(id));
             } else {
-                tray_host::send(id, TrayInput::RightUp, self.anchor(id));
+                self.menu_check = tray_host::send(id, TrayInput::RightUp, self.anchor(id));
+                if self.menu_check.is_some() {
+                    unsafe { SetTimer(Some(self.hwnd), TIMER_MENU_CHECK, MENU_CHECK_MS, None) };
+                }
                 if self.in_overflow {
                     // The app takes the foreground to open its menu. Closing the
                     // popup right then hands the foreground to some other window,
@@ -331,7 +342,18 @@ impl TrayStrip {
         if id == TIMER_MENU {
             unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_MENU); }
             if std::mem::take(&mut self.menu_pending) {
+                // The popup and its timers go now; check for the menu early.
+                if let Some(delivery) = self.menu_check.take() {
+                    tray_host::check_answer(delivery);
+                }
                 bar::close(self.hwnd);
+            }
+            return false;
+        }
+        if id == TIMER_MENU_CHECK {
+            unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_MENU_CHECK); }
+            if let Some(delivery) = self.menu_check.take() {
+                tray_host::check_answer(delivery);
             }
             return false;
         }
@@ -351,7 +373,7 @@ impl TrayStrip {
                     popup::show_tooltip(&text, anchor, self.scale);
                 }
             }
-            Some((false, _)) => tray_host::send(hover, TrayInput::PopupOpen, self.anchor(hover)),
+            Some((false, _)) => { tray_host::send(hover, TrayInput::PopupOpen, self.anchor(hover)); }
             _ => return false,
         }
         self.tip_open = Some(hover);

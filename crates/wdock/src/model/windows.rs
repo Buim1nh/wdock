@@ -211,7 +211,12 @@ impl WindowModel {
         let pinned = self.pinned.iter().any(|p| p.matches(&window.identity));
         if !pinned && !self.apps.contains_key(&key) {
             self.clock += 1;
+            let started = std::time::Instant::now();
             let info = AppInfo::resolve(self.wic.as_ref(), &window.identity, self.icon_px, self.clock);
+            // Runs on the UI thread: a slow icon lookup delays every click meanwhile.
+            if started.elapsed() > std::time::Duration::from_millis(100) {
+                log::warn!("looking up the name and icon of {} took {:?}", window.identity.exe, started.elapsed());
+            }
             self.apps.insert(key, info);
         }
         self.windows.push(window);
@@ -354,6 +359,25 @@ impl WindowModel {
         }
     }
 
+    /// Mouse wheel over a dock icon: the next (or previous) of the app's
+    /// windows, or its most recent one when the app is not in front.
+    pub fn cycle_entry(&mut self, entry: &Entry, forward: bool) {
+        let count = entry.windows.len();
+        if count == 0 {
+            return;
+        }
+        let current = self.foreground.and_then(|fg| entry.windows.iter().position(|&h| h == fg));
+        let next = match current {
+            Some(i) if forward => (i + 1) % count,
+            Some(i) => (i + count - 1) % count,
+            None => {
+                let recent = entry.windows.iter().copied().max_by_key(|h| self.last_active(*h));
+                return self.focus(recent.or(entry.recent).unwrap_or(entry.windows[0]));
+            }
+        };
+        self.focus(entry.windows[next]);
+    }
+
     fn last_active(&self, hwnd: HWND) -> u64 {
         self.windows.iter().find(|w| w.hwnd == hwnd).map_or(0, |w| w.last_active)
     }
@@ -369,6 +393,13 @@ impl WindowModel {
     /// Windows on `monitor`, most recently active first.
     pub fn monitor_windows(&self, monitor: HMONITOR) -> Vec<HWND> {
         let mut windows: Vec<&TrackedWindow> = self.windows.iter().filter(|w| w.monitor == monitor).collect();
+        windows.sort_by_key(|w| std::cmp::Reverse(w.last_active));
+        windows.into_iter().map(|w| w.hwnd).collect()
+    }
+
+    /// Every tracked window, most recently active first.
+    pub fn all_windows(&self) -> Vec<HWND> {
+        let mut windows: Vec<&TrackedWindow> = self.windows.iter().collect();
         windows.sort_by_key(|w| std::cmp::Reverse(w.last_active));
         windows.into_iter().map(|w| w.hwnd).collect()
     }

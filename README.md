@@ -82,6 +82,8 @@ All screenshots are 1920×1080.
 - macOS-style magnification and name labels.
 - Live window previews on hover.
 - Drag to reorder or pin, and a right-click menu. **Force quit** ends the app and every process it started, for apps that keep running in the tray after their window closes.
+- Middle-click an icon for a new window; scroll over an icon to step through that app's windows.
+- An app launched from the dock bounces until its window appears.
 - Smart auto-hide: the dock slides away while a window overlaps it and comes back at the bottom edge.
 
 ### Dynamic Island
@@ -116,7 +118,13 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
 
 ### Launcher and windows
 
-- **Launcher:** fuzzy search over installed apps (Win32 and Store) and Settings pages.
+- **Launcher:** fuzzy search over installed apps (Win32 and Store) and Settings pages. It also:
+  - **Calculates:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter copies the result.
+  - **Converts units and bases:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Length, mass, time, data, volume, speed, area and temperature.
+  - **Switches to open windows** whose title or app name matches.
+  - **Opens what you type:** a URL (`github.com`, `localhost:3000`) or a path (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
+  - **Runs commands** like Win+R: `> ping 1.1.1.1 -t`.
+  - Offers a **web search** for anything typed, as the last result. Only your browser goes online; wdock itself makes no network calls.
 - **Overview** of the current Windows desktop's windows. Click a desktop number to switch; drag an overview window to a desktop to move it.
 
 ### Tray icons
@@ -129,6 +137,8 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
 ### Game mode
 
 While a full-screen app (a game, a full-screen video, F11 in a browser) is in front, the bars and the island on that monitor are hidden and stop drawing and running timers. wdock also stops following window movement inside the game, so it uses 0% CPU.
+
+Games that run exclusive full screen at another resolution (for example CS2/CS:GO stretched to 4:3 at 1440×960) change the display mode as they start. wdock also recognises them by Windows' Direct3D full-screen state, and holds the bar rebuild that a display change normally triggers until the game leaves, so no window appears over the game and knocks it back to the desktop.
 
 ## How it works
 
@@ -242,7 +252,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 
 | Section | Main settings |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"` |
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` or `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |

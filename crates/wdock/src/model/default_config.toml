@@ -9,6 +9,9 @@ backdrop = "acrylic"
 # Segoe UI Variable. Or name any installed family, e.g. "Inter" or "Segoe UI".
 # Only wdock changes; Windows' own fonts are left alone.
 font = "auto"
+# Selection, slider and toggle colour: "system" follows the Windows accent
+# colour, "blue" keeps the classic wdock blue, or give "#RRGGBB".
+accent = "system"
 
 [performance]
 # "software" renders on the CPU (WARP): ~10 MB, never wakes a discrete GPU.

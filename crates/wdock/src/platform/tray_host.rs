@@ -12,6 +12,7 @@
 //! forwarded to explorer's taskbar, which still provides those services.
 
 use std::cell::{Cell, RefCell};
+use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Imaging::{
@@ -23,12 +24,14 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW,
-    FindWindowW, HICON, KillTimer, SetTimer, WM_TIMER,
+    FindWindowW, GetForegroundWindow, GetMessageTime, HICON, IsHungAppWindow, IsWindowVisible, KillTimer,
+    SetTimer, WM_TIMER,
     HWND_BROADCAST, HWND_TOPMOST, HWND_BOTTOM, IsWindow, PostMessageW, RegisterClassW, RegisterWindowMessageW,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendNotifyMessageW, SetWindowPos, WM_APP,
     WM_CONTEXTMENU, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_USER, WNDCLASSW, InSendMessage, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::core::{Interface, Result, w};
 
 use crate::model::tray::{Applied, Balloon, TrayEnv, TrayModel};
@@ -42,6 +45,9 @@ pub const WM_APP_TRAY: u32 = WM_APP + 3;
 const TIMER_KEEP_ON_TOP: usize = 1;
 const KEEP_ON_TOP_MS: u32 = 2000;
 const FORWARD_TIMEOUT_MS: u32 = 1000;
+/// A click handled later than this after it happened means our UI thread was
+/// busy; the app's menu then shows up late.
+const SLOW_CLICK_MS: u32 = 150;
 
 const NIN_SELECT: u32 = WM_USER;
 const NIN_BALLOONSHOW: u32 = WM_USER + 2;
@@ -318,16 +324,27 @@ pub enum TrayInput {
     BalloonClick,
 }
 
+/// A click handed to an icon's owner, kept to check later whether the app
+/// answered it with a menu.
+#[derive(Debug, Clone, Copy)]
+pub struct Delivery {
+    owner: isize,
+    pid: u32,
+    sent: Instant,
+}
+
 /// Forwards user input on an icon to its owner, using the message format the
-/// app asked for with NIM_SETVERSION. `anchor` is in screen pixels.
-pub fn send(icon_id: u64, input: TrayInput, anchor: POINT) {
-    let Some(Some((owner, callback, uid, version))) =
-        with_tray(|tray| tray.icon(icon_id).map(|i| (i.hwnd, i.callback, i.uid, i.version)))
-    else {
-        return;
+/// app asked for with NIM_SETVERSION. `anchor` is in screen pixels. Clicks
+/// return what is needed to check the app's answer with `check_answer`.
+pub fn send(icon_id: u64, input: TrayInput, anchor: POINT) -> Option<Delivery> {
+    let Some(icon) = with_tray(|tray| tray.icon(icon_id).map(|i| (i.hwnd, i.callback, i.uid, i.version))) else {
+        log::warn!("tray busy; dropped {input:?} for icon {icon_id}");
+        return None;
     };
+    let (owner, callback, uid, version) = icon?;
     if callback == 0 {
-        return;
+        log::debug!("tray icon {icon_id} has no callback; {input:?} not sent");
+        return None;
     }
     let v4 = version >= 4;
     let messages: &[u32] = match input {
@@ -348,21 +365,92 @@ pub fn send(icon_id: u64, input: TrayInput, anchor: POINT) {
         TrayInput::BalloonClick => &[NIN_BALLOONUSERCLICK],
     };
     let owner = HWND(owner as *mut _);
-    if !matches!(input, TrayInput::MouseMove | TrayInput::PopupOpen | TrayInput::PopupClose
-        | TrayInput::BalloonShow | TrayInput::BalloonHide | TrayInput::BalloonTimeout) {
-        // The app calls SetForegroundWindow before showing its menu or window,
-        // and its menu closes at once without it. Electron apps open the menu
-        // on the button *down*, so grant the right before every press too:
-        // granting only on release raced the app and lost whenever it was quick.
-        let _ = unsafe { AllowSetForegroundWindow(wininfo::process_id(owner)) };
-    }
+    let click = !matches!(input, TrayInput::MouseMove | TrayInput::PopupOpen | TrayInput::PopupClose
+        | TrayInput::BalloonShow | TrayInput::BalloonHide | TrayInput::BalloonTimeout);
+    let pid = wininfo::process_id(owner);
+    // The app calls SetForegroundWindow before showing its menu or window,
+    // and its menu closes at once without it. Electron apps open the menu
+    // on the button *down*, so grant the right before every press too:
+    // granting only on release raced the app and lost whenever it was quick.
+    let granted = if click { unsafe { AllowSetForegroundWindow(pid) } } else { Ok(()) };
+    let mut posted = true;
     for &message in messages {
         let (wparam, lparam) = if v4 {
             (make_long(anchor.x, anchor.y) as usize, make_long(message as i32, uid as i32))
         } else {
             (uid as usize, message as isize)
         };
-        let _ = unsafe { PostMessageW(Some(owner), callback, WPARAM(wparam), LPARAM(lparam)) };
+        posted &= unsafe { PostMessageW(Some(owner), callback, WPARAM(wparam), LPARAM(lparam)) }.is_ok();
+    }
+    if !click {
+        return None;
+    }
+    report_click(input, owner, pid, granted, posted);
+    if !is_window(owner.0 as isize) {
+        // The app exited (or crashed) without removing its icon: clicks on it
+        // can never open anything, so drop it now instead of on the next prune.
+        if with_tray(TrayModel::prune).unwrap_or(false) {
+            crate::app::notify_model();
+        }
+        return None;
+    }
+    Some(Delivery { owner: owner.0 as isize, pid, sent: Instant::now() })
+}
+
+/// One log line per click on a tray icon: a warning with everything we know
+/// when something is off, so an intermittent "the menu is slow / never opened"
+/// can be traced back to us (lag), the app (hung) or Windows (foreground).
+fn report_click(input: TrayInput, owner: HWND, pid: u32, granted: Result<()>, posted: bool) {
+    // GetMessageTime is the time of the mouse message being handled now.
+    let lag = unsafe { GetTickCount().wrapping_sub(GetMessageTime() as u32) };
+    let hung = unsafe { IsHungAppWindow(owner).as_bool() };
+    let alive = is_window(owner.0 as isize);
+    let bad = !alive || !posted || hung || granted.is_err() || lag > SLOW_CLICK_MS;
+    let level = if bad { log::Level::Warn } else { log::Level::Debug };
+    if log::log_enabled!(level) {
+        let grant = granted.map_or_else(|err| err.to_string(), |()| "ok".to_owned());
+        log::log!(level, "tray {input:?} -> {} (pid {pid}, hwnd {:#x}): handled {lag} ms after the click, alive={alive} hung={hung} posted={posted} foreground grant: {grant}",
+            exe_name(owner), owner.0 as usize);
+    }
+}
+
+/// Called a moment after a right-click: logs when the app showed no menu,
+/// which is the "right-click does nothing" case.
+pub fn check_answer(delivery: Delivery) {
+    let owner = HWND(delivery.owner as *mut _);
+    let elapsed = delivery.sent.elapsed();
+    if shows_menu(delivery.pid) {
+        log::debug!("{} answered the right-click within {elapsed:?}", exe_name(owner));
+        return;
+    }
+    let hung = unsafe { IsHungAppWindow(owner).as_bool() };
+    let foreground = unsafe { GetForegroundWindow() };
+    log::warn!("no menu from {} (pid {}) {elapsed:?} after a right-click (or it was already closed): hung={hung}, foreground is {} \"{}\"",
+        exe_name(owner), delivery.pid, exe_name(foreground), wininfo::class_name(foreground));
+}
+
+/// A visible menu (#32768) of the process, or one of its windows in front,
+/// which is how Electron's HTML menus show.
+fn shows_menu(pid: u32) -> bool {
+    if wininfo::process_id(unsafe { GetForegroundWindow() }) == pid {
+        return true;
+    }
+    let mut after = None;
+    while let Ok(menu) = unsafe { FindWindowExW(None, after, w!("#32768"), None) } {
+        if unsafe { IsWindowVisible(menu) }.as_bool() && wininfo::process_id(menu) == pid {
+            return true;
+        }
+        after = Some(menu);
+    }
+    false
+}
+
+fn exe_name(hwnd: HWND) -> String {
+    let exe = exe_of(hwnd.0 as isize);
+    match exe.rsplit_once('\\') {
+        Some((_, name)) => name.to_owned(),
+        None if exe.is_empty() => "?".to_owned(),
+        None => exe,
     }
 }
 

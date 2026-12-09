@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IDC_ARROW, LoadCursorW,
     MA_NOACTIVATE, PostMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
     WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -65,6 +65,10 @@ pub trait View {
         false
     }
     fn double_click(&mut self, _x: f32, _y: f32, _button: Button) -> bool {
+        false
+    }
+    /// Middle button released over the bar.
+    fn middle_click(&mut self, _x: f32, _y: f32) -> bool {
         false
     }
     /// Mouse wheel over the bar; `delta` is positive when rolled away from the user.
@@ -149,6 +153,17 @@ pub fn refresh_now(hwnd: HWND) {
 
 const WM_APP_COMMAND: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 11;
 const WM_APP_SUSPEND: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
+
+thread_local! {
+    static HELD_MONITOR: std::cell::Cell<Option<windows::Win32::Graphics::Gdi::HMONITOR>> = const { std::cell::Cell::new(None) };
+}
+
+/// Bars created on this monitor until `None` start hidden: a full-screen game
+/// is in front there, and even one frame of a topmost window over it takes it
+/// out of exclusive full screen. The shell suspends them right after.
+pub fn hold_hidden(monitor: Option<windows::Win32::Graphics::Gdi::HMONITOR>) {
+    HELD_MONITOR.set(monitor);
+}
 
 /// Hides (or restores) a bar for game mode; see `View::suspend`.
 pub fn suspend(hwnd: HWND, suspended: bool) {
@@ -252,7 +267,7 @@ pub fn create(gfx: Rc<Gfx>, theme: Rc<Theme>, spec: BarSpec, view: Box<dyn View>
         if spec.activate {
             let _ = ShowWindow(hwnd, SW_SHOW);
             let _ = SetForegroundWindow(hwnd);
-        } else {
+        } else if HELD_MONITOR.get().is_none_or(|held| held != crate::platform::wininfo::monitor(hwnd)) {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
@@ -404,6 +419,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONUP | WM_RBUTTONUP => {
                 let (x, y) = mouse_pos(lparam);
                 state.view.mouse_up(x, y, button_of(msg))
+            }
+            WM_MBUTTONUP => {
+                let (x, y) = mouse_pos(lparam);
+                state.view.middle_click(x, y)
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                 // Wheel coordinates are in screen space.

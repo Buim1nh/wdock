@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod calc;
 pub mod calendar;
 pub mod clipboard;
 pub mod config;
@@ -7,6 +8,7 @@ pub mod island_files;
 pub mod island_storage;
 pub mod pins;
 pub mod pomodoro;
+pub mod quick;
 pub mod search;
 pub mod tray;
 pub mod tray_hidden;

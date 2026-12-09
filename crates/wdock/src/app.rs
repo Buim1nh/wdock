@@ -79,11 +79,19 @@ const WM_APP_LYRICS: u32 = WM_APP + 26;
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
+/// Any message handled slower than this delays clicks on the bars, tray
+/// menus included, so it is logged with what was being handled.
+const SLOW_MESSAGE: Duration = Duration::from_millis(250);
 const TIMER_REBUILD: usize = 1;
 const TIMER_RECLAIM: usize = 3;
 const TIMER_POMODORO: usize = 4;
 const TIMER_APPBAR: usize = 5;
 const TIMER_PORTAL: usize = 6;
+const TIMER_LEAVE_GAME: usize = 7;
+/// A game switching display modes briefly stops covering its monitor. Bars
+/// shown in that gap knock it out of exclusive full screen, so while the same
+/// process stays in front, leaving game mode waits this long and checks again.
+const LEAVE_GAME_MS: u32 = 1500;
 /// A new connection can pass through portal-like states while Windows probes
 /// it, so a browser only opens if the portal is still there after this delay.
 const PORTAL_SETTLE_MS: u32 = 3000;
@@ -193,6 +201,12 @@ struct Shell {
     pending_device_lost: bool,
     /// The monitor whose bars are hidden under a full-screen app (game mode).
     fullscreen: Option<HMONITOR>,
+    /// A rebuild that waits for the full-screen app to leave.
+    deferred_rebuild: bool,
+    /// The process of the full-screen app that started game mode.
+    game_process: u32,
+    /// The leave-game delay ran out; the next check may show the bars.
+    leave_confirmed: bool,
 }
 
 thread_local! {
@@ -242,6 +256,12 @@ impl Shell {
             }));
         }
         log::info!("rebuilding bars for {} monitor(s), dark={}", monitors.len(), theme.dark);
+        let foreground = unsafe { GetForegroundWindow() };
+        let held = wininfo::is_fullscreen_app(foreground).then(|| wininfo::monitor(foreground));
+        if held.is_some() {
+            log::info!("full-screen app in front: new bars on its monitor start hidden");
+        }
+        bar::hold_hidden(held);
         for monitor in &monitors {
             let m = monitor.rect;
             if in_scope(self.config.topbar.monitors, monitor) {
@@ -277,7 +297,9 @@ impl Shell {
                 }
             }
         }
-        // New bars start visible; hide them again if a game is still in front.
+        bar::hold_hidden(None);
+        // New bars count as visible (held ones are not shown yet); suspend
+        // the ones under a game so their views stop drawing.
         self.fullscreen = None;
         self.update_fullscreen();
         check_appbars_later();
@@ -289,7 +311,18 @@ impl Shell {
     fn update_fullscreen(&mut self) {
         let foreground = unsafe { GetForegroundWindow() };
         let monitor = wininfo::is_fullscreen_app(foreground).then(|| wininfo::monitor(foreground));
-        if monitor.is_none() {
+        let leave_confirmed = std::mem::take(&mut self.leave_confirmed);
+        if monitor.is_none() && self.fullscreen.is_some() && !leave_confirmed
+            && self.game_process != 0 && wininfo::process_id(foreground) == self.game_process {
+            // Still the game, just not covering its monitor right now.
+            unsafe { SetTimer(Some(main_hwnd()), TIMER_LEAVE_GAME, LEAVE_GAME_MS, None) };
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(main_hwnd()), TIMER_LEAVE_GAME) };
+        if monitor.is_some() {
+            self.game_process = wininfo::process_id(foreground);
+        }
+        if monitor.is_none() && !wininfo::is_game_like(foreground) {
             self.keep_foreground_below_topbar(foreground);
         }
         // Follow the foreground app's size changes, except in game mode: there
@@ -314,9 +347,30 @@ impl Shell {
         self.fullscreen = monitor;
         popup::set_game_mode(monitor.is_some());
         if monitor.is_none() {
+            if std::mem::take(&mut self.deferred_rebuild) {
+                log::info!("running the rebuild held back during game mode");
+                request_rebuild(RebuildReason::Display);
+            }
             // Explorer gives the strip back once the full-screen app is gone.
             check_appbars_later();
         }
+    }
+
+    /// Games that run at another resolution change the display mode as they
+    /// enter full screen. Rebuilding then would create visible topmost bars
+    /// over the game, which takes it out of exclusive full screen, restores
+    /// the desktop mode and starts over. Hold the rebuild until it leaves.
+    fn rebuild_unless_game(&mut self) {
+        let foreground = unsafe { GetForegroundWindow() };
+        if self.fullscreen.is_some() || wininfo::is_fullscreen_app(foreground) {
+            if !self.deferred_rebuild {
+                log::info!("display changed under a full-screen app: rebuild deferred");
+            }
+            self.deferred_rebuild = true;
+            self.update_fullscreen();
+            return;
+        }
+        self.rebuild();
     }
 
     fn keep_foreground_below_topbar(&self, foreground: HWND) {
@@ -489,7 +543,7 @@ pub fn run(mode: Mode) -> Result<()> {
 
     SHELL.with_borrow_mut(|shell| {
         shell
-            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None })
+            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false })
             .rebuild();
     });
     // Register appbars while Explorer's real Shell_TrayWnd is still the
@@ -501,9 +555,15 @@ pub fn run(mode: Mode) -> Result<()> {
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        let started = Instant::now();
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        // Window events log their own breakdown.
+        if started.elapsed() > SLOW_MESSAGE && msg.message != WM_APP_WINEVENTS {
+            log::warn!("UI thread busy for {:?} with message {:#x} (wparam {:#x}) to \"{}\"",
+                started.elapsed(), msg.message, msg.wParam.0, wininfo::class_name(msg.hwnd));
         }
     }
 
@@ -639,19 +699,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Location changes arrive continuously while a window is being
             // dragged. Wait for EVENT_SYSTEM_MOVESIZEEND before repositioning
             // it so Windows snap previews and sizing remain in control.
+            // Lap times, logged when the batch was slow, to see which step stalls.
+            let mut laps = [Duration::ZERO; 4];
             if moved && !foreground_only && !location_only {
                 enforce_hybrid();
             }
+            laps[0] = started.elapsed();
             with_shell(|shell| {
                 let windows_changed = shell.model.borrow_mut().apply(events);
+                laps[1] = started.elapsed();
                 if moved && !foreground_only && !location_only {
                     shell.update_fullscreen();
                 }
+                laps[2] = started.elapsed();
                 let tray_changed = if foreground_only || location_only {
                     false
                 } else {
                     tray_host::with_tray(|tray| tray.prune()).unwrap_or(false)
                 };
+                laps[3] = started.elapsed();
                 // Any window event can change whether a window overlaps the
                 // dock (smart auto-hide), so bars always hear about it.
                 if windows_changed || tray_changed || (moved && !location_only) {
@@ -663,7 +729,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             });
             if started.elapsed() > SLOW_EVENTS {
-                log::warn!("{count} window event(s) held the UI thread for {:?}", started.elapsed());
+                let total = started.elapsed();
+                log::warn!("{count} window event(s) held the UI thread for {total:?} (explorer check {:?}, window model {:?}, full-screen check {:?}, tray prune {:?}, bars {:?})",
+                    laps[0], laps[1] - laps[0], laps[2] - laps[1], laps[3] - laps[2], total - laps[3]);
             }
             LRESULT(0)
         }
@@ -775,6 +843,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_LEAVE_GAME => {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_LEAVE_GAME) };
+            with_shell(|shell| {
+                shell.leave_confirmed = true;
+                shell.update_fullscreen();
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == TIMER_PORTAL => {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_PORTAL) };
             // A browser must not take focus from a full-screen game; quick
@@ -793,7 +869,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if wparam.0 == RebuildReason::DeviceLost as usize {
                 with_shell(|shell| shell.pending_device_lost = true);
             }
-            if wparam.0 == RebuildReason::Display as usize {
+            // DDC/CI probing talks to the monitors; not while a game is
+            // switching their mode. The deferred rebuild asks again later.
+            if wparam.0 == RebuildReason::Display as usize
+                && !popup::game_mode() && !wininfo::is_fullscreen_app(unsafe { GetForegroundWindow() }) {
                 services::refresh_displays();
             }
             unsafe { SetTimer(Some(hwnd), TIMER_REBUILD, REBUILD_DEBOUNCE_MS, None) };
@@ -801,7 +880,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_TIMER if wparam.0 == TIMER_REBUILD => {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_REBUILD) };
-            with_shell(Shell::rebuild);
+            with_shell(Shell::rebuild_unless_game);
             LRESULT(0)
         }
         WM_DESTROY => {

@@ -82,6 +82,8 @@ Tất cả ảnh có độ phân giải 1920×1080.
 - Phóng to kiểu macOS, có nhãn tên.
 - Xem trước cửa sổ trực tiếp khi rê chuột.
 - Kéo thả để sắp xếp hoặc ghim, có menu chuột phải. **Force quit** tắt app cùng mọi tiến trình nó tạo ra, dùng cho app vẫn chạy ngầm dưới khay sau khi đóng cửa sổ.
+- Bấm chuột giữa vào icon để mở cửa sổ mới; cuộn chuột trên icon để lần lượt chuyển qua các cửa sổ của app đó.
+- App mở từ dock sẽ nảy cho tới khi cửa sổ của nó hiện ra.
 - Tự ẩn thông minh: dock trượt xuống khi có cửa sổ đè lên và hiện lại khi đưa chuột xuống đáy màn hình.
 
 ### Dynamic Island
@@ -112,7 +114,13 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
 
 ### Launcher và cửa sổ
 
-- **Launcher:** tìm gần đúng (fuzzy) trong các app đã cài (Win32 và Store) và các trang Settings.
+- **Launcher:** tìm gần đúng (fuzzy) trong các app đã cài (Win32 và Store) và các trang Settings. Ngoài ra:
+  - **Tính toán:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter để copy kết quả.
+  - **Đổi đơn vị và hệ số:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Độ dài, khối lượng, thời gian, dữ liệu, thể tích, tốc độ, diện tích và nhiệt độ.
+  - **Chuyển tới cửa sổ đang mở** khớp theo tiêu đề hoặc tên app.
+  - **Mở thẳng thứ bạn gõ:** URL (`github.com`, `localhost:3000`) hoặc đường dẫn (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
+  - **Chạy lệnh** như Win+R: `> ping 1.1.1.1 -t`.
+  - Dòng cuối là **tìm trên web** cho nội dung đã gõ. Chỉ trình duyệt của bạn ra mạng; bản thân wdock không gọi mạng.
 - **Overview** các cửa sổ của desktop Windows hiện tại. Bấm số desktop để chuyển; kéo cửa sổ trong Overview vào desktop để di chuyển cửa sổ.
 
 ### Icon khay
@@ -125,6 +133,8 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
 ### Game mode
 
 Khi có app toàn màn hình ở phía trước (game, video toàn màn hình, F11 trên trình duyệt), top bar, dock và island trên màn hình đó bị ẩn, ngừng vẽ và ngừng chạy timer. wdock cũng ngừng theo dõi việc di chuyển bên trong game, nên CPU là 0%.
+
+Game chạy exclusive fullscreen ở độ phân giải khác (ví dụ CS2/CS:GO kéo giãn 4:3 1440×960) sẽ đổi chế độ màn hình khi vào game. wdock nhận ra chúng qua trạng thái Direct3D full screen của Windows, và hoãn việc dựng lại thanh (vốn chạy mỗi khi màn hình đổi) cho tới khi game thoát, nên không có cửa sổ nào hiện đè lên game làm nó văng ra desktop.
 
 ## Cách hoạt động
 
@@ -239,7 +249,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 
 | Mục | Thiết lập chính |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài; `accent` = `"system"` (màu accent của Windows), `"blue"` hoặc `"#RRGGBB"` |
 | `[performance]` | `renderer` = `"software"` (WARP, khoảng 10 MB, không đánh thức GPU rời) hoặc `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` hoặc `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |

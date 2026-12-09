@@ -266,7 +266,8 @@ pub fn toggle_launcher() {
         let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
     }
     let scale = dpi_x as f32 / 96.0;
-    toggle_panel(&LAUNCHER, scale, || Box::new(LauncherView::new(info.rcMonitor, scale)));
+    let model = context().map(|ctx| ctx.model.clone());
+    toggle_panel(&LAUNCHER, scale, || Box::new(LauncherView::new(info.rcMonitor, scale, model)));
 }
 
 /// While a full-screen app is in front, balloons are dropped instead of shown.
