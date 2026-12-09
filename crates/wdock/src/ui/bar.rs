@@ -368,6 +368,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_PAINT => {
                 paint(hwnd, state);
+                {
+                    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n < 16 { crate::logging::mem(&format!("paint {n} {}", crate::platform::wininfo::rect(hwnd).right - crate::platform::wininfo::rect(hwnd).left)); }
+                }
                 let _ = ValidateRect(Some(hwnd), None);
                 return LRESULT(0);
             }
