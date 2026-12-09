@@ -371,8 +371,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 paint(hwnd, state);
                 {
                     thread_local! { static STATS: std::cell::RefCell<(u32, f64, f64)> = const { std::cell::RefCell::new((0, 0.0, 0.0)) }; }
-                    let _ = t0;
-                    let ms = crate::ui::gfx::RASTER_MS.get();
+                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     let w = crate::platform::wininfo::rect(hwnd);
                     if (w.right - w.left) > 400 && (w.bottom - w.top) > 60 {
                         STATS.with_borrow_mut(|(n, sum, max)| {

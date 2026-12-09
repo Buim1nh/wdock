@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::{D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ID2D1Bitmap1};
+use windows::Win32::Graphics::Direct2D::{D2D1_INTERPOLATION_MODE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR, ID2D1Bitmap1};
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
@@ -856,6 +856,16 @@ impl Dock {
     }
 
     /// Resting icon size in whole pixels.
+    /// High-quality cubic for still icons; cheaper multi-sample linear while
+    /// they magnify, which WARP draws in a fraction of the time per frame.
+    fn interpolation(&self, resting: bool) -> D2D1_INTERPOLATION_MODE {
+        if resting && !self.animating || std::env::var_os("WDOCK_CUBIC").is_some() {
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+        } else {
+            D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
+        }
+    }
+
     fn rest_px(&self) -> u32 {
         (self.icon_size * self.s()).round() as u32
     }
@@ -1039,7 +1049,7 @@ impl View for Dock {
                 };
                 let opacity = if dragged == Some(index) { 0.3 } else { 1.0 };
                 unsafe {
-                    cx.dc.DrawBitmap(&bitmap, Some(&dest), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                    cx.dc.DrawBitmap(&bitmap, Some(&dest), opacity, self.interpolation(resting), None, None);
                 }
             }
 
