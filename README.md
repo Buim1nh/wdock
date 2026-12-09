@@ -244,7 +244,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 
 | Section | Main settings |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"` |
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` or `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
