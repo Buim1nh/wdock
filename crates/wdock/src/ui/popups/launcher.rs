@@ -211,12 +211,18 @@ impl View for LauncherView {
         for (index, candidate) in self.results.iter().enumerate() {
             let row = self.row_rect(index);
             let selected = index == self.selected;
+            // A tinted row with a short accent bar reads as selected without a
+            // full-strength block of colour in the middle of the screen.
             if selected {
-                fill(row, 8.0 * s, theme.accent);
+                let mut tint = theme.accent;
+                tint.a = if theme.dark { 0.30 } else { 0.18 };
+                fill(row, 8.0 * s, tint);
+                let bar_top = row.top + 10.0 * s;
+                fill(rect(row.left + 2.0 * s, bar_top, row.left + 5.0 * s, row.bottom - 10.0 * s), 1.5 * s, theme.accent);
             } else if self.hot == Some(index) {
                 fill(row, 8.0 * s, theme.hover);
             }
-            let (fg, dim) = if selected { (theme.on_accent, theme.on_accent) } else { (theme.text, theme.text_dim) };
+            let (fg, dim) = (theme.text, theme.text_dim);
 
             let mid = (row.top + row.bottom) / 2.0;
             // Whole pixels, exactly the bitmap's size: drawn 1:1, no resampling.
