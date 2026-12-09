@@ -2,19 +2,13 @@
 //! Menu shortcuts and packaged apps) plus built-in settings and commands.
 //!
 //! Listing the Apps folder takes a few hundred milliseconds, so it runs on a
-//! worker thread that sends back plain strings. The worker has a short-lived
-//! `wdock --list-apps` process do the listing: enumerating the folder loads
-//! the Start menu's tile and package caches, about 10 MB that would otherwise
-//! stay in the shell for good. It falls back to listing in-process. Launch counts are kept in
+//! worker thread that sends back plain strings. Launch counts are kept in
 //! `%LOCALAPPDATA%\wdock\usage.txt` ("count<TAB>key" per line) for ranking.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -117,7 +111,7 @@ pub fn refresh(target: HWND) {
         let spawned = thread::Builder::new().name("apps-index".into()).spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             let started = Instant::now();
-            match list_apps_out_of_process().map_or_else(list_apps, Ok) {
+            match list_apps() {
                 Ok(apps) => {
                     log::info!("indexed {} apps in {:?}", apps.len(), started.elapsed());
                     let _ = tx.send(apps);
@@ -153,76 +147,6 @@ fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
         let text = name.to_string().ok();
         CoTaskMemFree(Some(name.0 as *const _));
         text
-    }
-}
-
-/// How long the listing process may take before the worker lists in-process.
-const CHILD_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// `wdock --list-apps`: one "name<TAB>target" line per app on stdout.
-pub fn print_listing() -> Result<()> {
-    use std::io::Write;
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()? };
-    let apps = list_apps()?;
-    let mut out = std::io::stdout().lock();
-    for app in apps {
-        if let Target::App(target) = app.target {
-            let _ = writeln!(out, "{}\t{target}", app.name.replace(['\t', '\n', '\r'], " "));
-        }
-    }
-    let _ = out.flush();
-    Ok(())
-}
-
-fn parse_listing(text: &str) -> Vec<Candidate> {
-    text.lines()
-        .filter_map(|line| {
-            let (name, target) = line.split_once('\t')?;
-            target.starts_with("shell:AppsFolder\\").then(|| Candidate { name: name.to_owned(), target: Target::App(target.to_owned()) })
-        })
-        .collect()
-}
-
-fn list_apps_out_of_process() -> Option<Vec<Candidate>> {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let exe = std::env::current_exe().ok()?;
-    let mut child = Command::new(exe)
-        .arg("--list-apps")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .inspect_err(|err| log::warn!("could not start the app listing process: {err}"))
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    let reader = thread::Builder::new().name("apps-index-read".into()).spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    }).ok()?;
-    let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < CHILD_TIMEOUT => thread::sleep(Duration::from_millis(25)),
-            _ => {
-                log::warn!("app listing process did not finish; listing in-process");
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let bytes = reader.join().ok()?;
-    let apps = parse_listing(&String::from_utf8_lossy(&bytes));
-    match status {
-        Some(status) if status.success() && !apps.is_empty() => Some(apps),
-        Some(status) => {
-            log::warn!("app listing process ended with {status} and {} apps; listing in-process", apps.len());
-            None
-        }
-        None => None,
     }
 }
 
@@ -282,19 +206,4 @@ pub fn record_launch(candidate: &Candidate) {
         *index.usage.entry(candidate.usage_key()).or_insert(0) += 1;
         save_usage(&index.usage);
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn listing_round_trips_and_ignores_noise() {
-        let text = "Visual Studio Code\tshell:AppsFolder\\Microsoft.VisualStudioCode\r\nbroken line\nEvil\tC:\\x.exe\nTerminal\tshell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App\n";
-        let apps = parse_listing(text);
-        assert_eq!(apps.len(), 2);
-        assert_eq!(apps[0].name, "Visual Studio Code");
-        assert_eq!(apps[0].target, Target::App(r"shell:AppsFolder\Microsoft.VisualStudioCode".into()));
-        assert_eq!(apps[1].name, "Terminal");
-    }
 }
