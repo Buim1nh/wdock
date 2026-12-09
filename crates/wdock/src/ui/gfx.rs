@@ -95,7 +95,7 @@ fn create_d3d_device(renderer: Renderer) -> Result<ID3D11Device> {
                 HMODULE::default(),
                 // One UI thread draws small surfaces: WARP's worker pool and
                 // the runtime's threading optimisations only cost memory here.
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
+                if std::env::var_os("WDOCK_WARP_MT").is_some() { D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED } else { D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS },
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),

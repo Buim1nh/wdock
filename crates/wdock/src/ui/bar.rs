@@ -367,7 +367,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }
             WM_PAINT => {
+                let t0 = std::time::Instant::now();
                 paint(hwnd, state);
+                {
+                    thread_local! { static STATS: std::cell::RefCell<(u32, f64, f64)> = const { std::cell::RefCell::new((0, 0.0, 0.0)) }; }
+                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let w = crate::platform::wininfo::rect(hwnd);
+                    if (w.right - w.left) > 400 && (w.bottom - w.top) > 60 {
+                        STATS.with_borrow_mut(|(n, sum, max)| {
+                            *n += 1; *sum += ms; *max = max.max(ms);
+                            if *n == 120 { log::info!("PAINT big {}x{}: avg {:.2} ms max {:.2} ms", w.right - w.left, w.bottom - w.top, *sum / 120.0, *max); *n = 0; *sum = 0.0; *max = 0.0; }
+                        });
+                    }
+                }
                 {
                     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
                     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
