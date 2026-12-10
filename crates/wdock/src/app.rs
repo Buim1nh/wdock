@@ -224,6 +224,7 @@ fn with_shell(f: impl FnOnce(&mut Shell)) {
 impl Shell {
     fn rebuild(&mut self) {
         self.destroy_bars();
+        wininfo::set_game_rules(&self.config.game_mode);
         crate::ui::text::set_ui_font(&self.config.appearance.font);
         island::configure(&self.config.island);
         self.configure_clipboard();
@@ -510,6 +511,7 @@ pub fn run(mode: Mode) -> Result<()> {
     }
 
     let config = config::load();
+    wininfo::set_game_rules(&config.game_mode);
     register_hotkeys(hwnd)?;
     window_model::restore_orphans();
     let max_scale = monitors::enumerate().iter().map(|m| m.scale).fold(1.0, f32::max);

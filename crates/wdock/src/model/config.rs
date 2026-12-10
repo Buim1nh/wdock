@@ -18,6 +18,45 @@ pub struct Config {
     pub tray: TrayConfig,
     pub dock: DockConfig,
     pub island: IslandConfig,
+    pub game_mode: GameModeConfig,
+}
+
+/// Per-app overrides for game mode, by executable name (`cs2.exe`).
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(default)]
+pub struct GameModeConfig {
+    /// Always game mode while in front, even windowed or borderless.
+    pub always: Vec<String>,
+    /// Never game mode, even full screen.
+    pub never: Vec<String>,
+}
+
+impl GameModeConfig {
+    /// `Some(true)` for `always`, `Some(false)` for `never`, matched on the
+    /// file name without case; a listed name may leave out `.exe`.
+    pub fn rule_for(&self, exe_path: &str) -> Option<bool> {
+        let name = exe_path.rsplit(['\\', '/']).next().unwrap_or(exe_path).as_bytes();
+        let matches = |list: &[String]| {
+            list.iter().any(|entry| {
+                let entry = entry.trim().as_bytes();
+                name.eq_ignore_ascii_case(entry)
+                    || name.len() == entry.len() + 4
+                        && name[..entry.len()].eq_ignore_ascii_case(entry)
+                        && name[entry.len()..].eq_ignore_ascii_case(b".exe")
+            })
+        };
+        if matches(&self.never) {
+            Some(false)
+        } else if matches(&self.always) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.always.is_empty() && self.never.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -291,6 +330,17 @@ pub fn load() -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_mode_rules_match_exe_names() {
+        let rules = GameModeConfig { always: vec!["cs2.exe".into(), "VALORANT".into()], never: vec!["vlc.exe".into()] };
+        assert_eq!(rules.rule_for(r"C:\Games\cs2\bin\win64\cs2.exe"), Some(true));
+        assert_eq!(rules.rule_for(r"D:\Riot\valorant.EXE"), Some(true));
+        assert_eq!(rules.rule_for(r"C:\Program Files\VideoLAN\VLC\vlc.exe"), Some(false));
+        assert_eq!(rules.rule_for(r"C:\Apps\cs2.exe.bak"), None);
+        assert_eq!(rules.rule_for(r"C:\Apps\xcs2.exe"), None);
+        assert_eq!(rules.rule_for("cs2.exe"), Some(true));
+    }
 
     #[test]
     fn template_matches_defaults() {

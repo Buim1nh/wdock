@@ -136,6 +136,14 @@ Khi có app toàn màn hình ở phía trước (game, video toàn màn hình, F
 
 Game chạy exclusive fullscreen ở độ phân giải khác (ví dụ CS2/CS:GO kéo giãn 4:3 1440×960) sẽ đổi chế độ màn hình khi vào game. wdock nhận ra chúng qua trạng thái Direct3D full screen của Windows, và hoãn việc dựng lại thanh (vốn chạy mỗi khi màn hình đổi) cho tới khi game thoát, nên không có cửa sổ nào hiện đè lên game làm nó văng ra desktop.
 
+Muốn tự quyết cho từng app, ghi tên file chạy của nó vào `config.toml`:
+
+```toml
+[game_mode]
+always = ["cs2.exe"]   # luôn ẩn thanh khi app này ở phía trước, kể cả chạy cửa sổ hoặc borderless
+never = ["vlc.exe"]    # luôn giữ thanh, kể cả khi toàn màn hình
+```
+
 ## Cách hoạt động
 
 Explorer vẫn là shell của Windows ("chế độ lai"), wdock chạy song song với nó:
@@ -255,6 +263,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer` |
+| `[game_mode]` | `always`, `never`: tên file chạy (`"cs2.exe"`) luôn bật hoặc không bao giờ bật game mode |
 
 Để Windows cũng dùng font đó, mở wdock settings và bấm **Use font in Windows** (cần quyền admin; đăng xuất rồi đăng nhập lại để áp dụng). wdock thay các họ font Segoe UI và cài trước các file `.ttf`/`.otf` còn thiếu trong `%LOCALAPPDATA%\wdock\fonts`. **Windows default font** trả lại như cũ. SF Pro không được đóng gói sẵn vì Apple không cho phép phân phối lại; xem `fonts\README.md`.
 

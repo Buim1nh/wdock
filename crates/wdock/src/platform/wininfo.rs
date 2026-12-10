@@ -452,6 +452,26 @@ pub fn is_fullscreen(hwnd: HWND) -> bool {
     covers && (!zoomed || r == m)
 }
 
+static GAME_RULES: std::sync::RwLock<Option<crate::model::config::GameModeConfig>> = std::sync::RwLock::new(None);
+
+/// Per-app game mode overrides from the config.
+pub fn set_game_rules(rules: &crate::model::config::GameModeConfig) {
+    if let Ok(mut slot) = GAME_RULES.write() {
+        *slot = (!rules.is_empty()).then(|| rules.clone());
+    }
+}
+
+/// The user's override for this window's app, if any. Reads the process
+/// name only when a list is configured.
+fn game_rule(root: HWND, pid: u32) -> Option<bool> {
+    let rules = GAME_RULES.read().ok()?;
+    let rules = rules.as_ref()?;
+    if !is_visible(root) || is_minimized(root) || is_cloaked(root) {
+        return None;
+    }
+    rules.rule_for(&process_info(pid)?.exe)
+}
+
 /// The foreground app covers its monitor: a game or full-screen video, not
 /// the desktop and not one of our own windows (the overview is full-screen too).
 pub fn is_fullscreen_app(hwnd: HWND) -> bool {
@@ -459,11 +479,17 @@ pub fn is_fullscreen_app(hwnd: HWND) -> bool {
         return false;
     }
     let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
-    if process_id(root) == unsafe { GetCurrentProcessId() } {
+    let pid = process_id(root);
+    if pid == unsafe { GetCurrentProcessId() } {
         return false;
     }
-    !matches!(class_name(root).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
-        && (is_fullscreen(root) || exclusive_fullscreen())
+    if matches!(class_name(root).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
+        return false;
+    }
+    if let Some(rule) = game_rule(root, pid) {
+        return rule;
+    }
+    is_fullscreen(root) || exclusive_fullscreen()
 }
 
 /// A borderless, non-resizable window (how games present themselves, even
@@ -475,7 +501,9 @@ pub fn is_game_like(hwnd: HWND) -> bool {
         return false;
     }
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
-    (style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0) || exclusive_fullscreen()
+    (style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0)
+        || exclusive_fullscreen()
+        || game_rule(hwnd, process_id(hwnd)) == Some(true)
 }
 
 /// A Direct3D app holds exclusive full screen. Its window can briefly fail the
