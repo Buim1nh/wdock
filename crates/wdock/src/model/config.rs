@@ -288,6 +288,14 @@ pub fn load() -> Config {
     }
 }
 
+/// Reads the config for a live reload. Unlike `load`, a file that does not
+/// parse (often one still being edited) is an error, so the running config stays.
+pub fn try_load() -> Result<Config, String> {
+    let path = path();
+    let text = fs::read_to_string(&path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
+    toml::from_str(&text).map_err(|err| format!("invalid config {}: {err}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

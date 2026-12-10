@@ -1,4 +1,4 @@
-# wdock configuration. Restart wdock after editing.
+# wdock configuration. Changes apply as soon as the file is saved.
 
 [appearance]
 # "auto" follows Windows, or "dark" / "light".

@@ -241,14 +241,14 @@ Changing options does not need the setup again. Click the status icons in the to
 
 Each change is saved to `config.toml` (comments and other keys are kept) and applies at once. **Open config file** opens the file in your default editor for the other keys.
 
-Keys that are not in the panel (for example `[topbar] height`) still need a restart: press Ctrl+Alt+Shift+Q, then run `Start-ScheduledTask wdock` in PowerShell, or sign out and back in.
+Keys that are not in the panel (for example `[topbar] height`) can be edited in the file; they apply as soon as it is saved.
 
 ## Configuration
 
 The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a commented template on first run.
 
 - Save it as UTF-8 without a BOM.
-- Edits made in the file apply after a restart: press Ctrl+Alt+Shift+Q, then run `Start-ScheduledTask wdock` in PowerShell, or sign out and back in.
+- Edits apply as soon as the file is saved; wdock watches the folder with a change notification, so nothing polls. A file that does not parse is ignored (the reason goes to `wdock.log`) and the running settings stay. While a full-screen app is in front, the change waits until it leaves.
 
 | Section | Main settings |
 |---|---|
