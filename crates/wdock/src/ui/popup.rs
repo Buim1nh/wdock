@@ -234,6 +234,22 @@ pub fn toggle_clipboard(anchor: RECT, scale: f32) {
     toggle_panel(&CLIPBOARD, scale, || Box::new(crate::ui::popups::clipboard::ClipboardView::new(anchor, scale)));
 }
 
+/// Bookmarks or clipboard from a shortcut: under the top bar, centred on
+/// the monitor under the cursor, like the launcher opens them.
+pub fn toggle_tool_at_cursor(tool: crate::model::search::Tool) {
+    use crate::model::search::Tool;
+    let Some(ctx) = context() else { return };
+    let monitor = cursor_monitor(&ctx);
+    let m = monitor.rect;
+    let mid = (m.left + m.right) / 2;
+    let top = m.top + (ctx.topbar_height * monitor.scale).round() as i32 + (6.0 * monitor.scale).round() as i32;
+    let anchor = RECT { left: mid, right: mid, top, bottom: top };
+    match tool {
+        Tool::Bookmarks => toggle_bookmarks(anchor, monitor.scale),
+        Tool::Clipboard => toggle_clipboard(anchor, monitor.scale),
+    }
+}
+
 pub fn clipboard_changed() {
     if let Some(hwnd) = CLIPBOARD.get().filter(|h| alive(*h)) {
         bar::notify_model_changed(hwnd);

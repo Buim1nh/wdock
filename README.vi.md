@@ -146,7 +146,7 @@ Explorer vẫn là shell của Windows ("chế độ lai"), wdock chạy song so
   - Nếu explorer không giữ chỗ, wdock đăng ký lại. Nếu vẫn không được, wdock tự đặt work area cho màn hình đó và trả lại khi thoát.
 - **Dock** ở chế độ smart không giữ chỗ. Với `auto_hide = "off"`, dock đăng ký thêm một AppBar ở đáy.
 - **Khay hệ thống:** wdock giữ cửa sổ mà các app gửi icon khay tới, và chuyển tiếp cho taskbar của explorer những thông điệp nó không xử lý.
-- **Phím tắt:** wdock chỉ đăng ký hai tổ hợp bằng `RegisterHotKey`: Win+Alt+Space và Ctrl+Alt+Shift+Q. Mọi thao tác khác dùng chuột, còn phím tắt của Windows (Alt+Tab, Win+Tab, Win+Shift+S, ...) vẫn hoạt động.
+- **Phím tắt:** wdock đăng ký phím tắt bằng `RegisterHotKey` (không dùng hook bàn phím), chỉ trên các tổ hợp Windows không dùng, nên phím tắt của Windows (Alt+Tab, Win+Tab, Win+Shift+S, ...) vẫn hoạt động.
 - **Vẽ giao diện:** mặc định dùng Direct2D trên CPU (WARP), ghép hình bằng DirectComposition và hiệu ứng acrylic của DWM. Mọi thứ chạy theo sự kiện; khi không có gì thay đổi thì không timer nào chạy.
 
 ## Cài đặt
@@ -222,9 +222,13 @@ Cần thoát wdock trước khi cài đè.
 | Phím | Chức năng |
 |---|---|
 | Win+Alt+Space | Launcher |
+| Win+Alt+O | Overview các cửa sổ của desktop hiện tại |
+| Win+Alt+V | Lịch sử clipboard dạng text |
+| Win+Alt+F | Bookmarks và nhóm file |
+| Win+Ctrl+Trái / Phải | Sang desktop trước / sau (phím tắt có sẵn của Windows) |
 | Ctrl+Alt+Shift+Q | Thoát wdock, trả lại taskbar của explorer |
 
-Nếu Win+Alt+Space đã bị app khác chiếm, wdock ghi vào log và launcher vẫn mở bằng nút trên top bar. Virtual desktop và Overview dùng chuột.
+Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của `config.toml` (ví dụ `overview = "Ctrl+Alt+Tab"`, hoặc `""` để tắt); lưu file là áp dụng. Nếu phím đã bị app khác chiếm, wdock ghi vào log rồi bỏ qua; mọi thứ vẫn mở được từ top bar và launcher. Overview, clipboard và bookmarks không mở khi đang có app toàn màn hình.
 
 ## Tùy chỉnh
 
@@ -255,6 +259,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer` |
+| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+F"`); `""` để tắt |
 
 Để Windows cũng dùng font đó, mở wdock settings và bấm **Use font in Windows** (cần quyền admin; đăng xuất rồi đăng nhập lại để áp dụng). wdock thay các họ font Segoe UI và cài trước các file `.ttf`/`.otf` còn thiếu trong `%LOCALAPPDATA%\wdock\fonts`. **Windows default font** trả lại như cũ. SF Pro không được đóng gói sẵn vì Apple không cho phép phân phối lại; xem `fonts\README.md`.
 
@@ -320,7 +325,7 @@ Mã nguồn nằm trong `crates/wdock/src`:
 
 | Thư mục | Nội dung |
 |---|---|
-| `app.rs` | vòng lặp message, hai phím tắt, game mode, kiểm tra AppBar |
+| `app.rs` | vòng lặp message, phím tắt, game mode, kiểm tra AppBar |
 | `ui/` | các thanh Direct2D, dock, island, popup, lớp composition |
 | `platform/` | lớp bọc Win32, tray host, AppBar, sự kiện cửa sổ |
 | `services/` | âm thanh, mạng và Wi-Fi, nguồn, độ sáng, phiên media, bridge lời bài hát, chỉ mục app, icon |

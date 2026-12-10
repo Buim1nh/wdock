@@ -150,7 +150,7 @@ Explorer stays the Windows shell ("hybrid mode"), and wdock runs alongside it:
   - If explorer stops honouring it, wdock registers again, and as a last resort sets the monitor's work area itself (restored on exit).
 - **The dock** reserves no space in smart mode. With `auto_hide = "off"` it registers a bottom AppBar too.
 - **The tray**: wdock owns the window that apps send tray icons to, and forwards the messages it does not handle to explorer's taskbar.
-- **Shortcuts**: wdock registers only two hotkeys with `RegisterHotKey`, Win+Alt+Space and Ctrl+Alt+Shift+Q. Everything else is on the mouse, and Windows' own shortcuts (Alt+Tab, Win+Tab, Win+Shift+S, ...) keep working.
+- **Shortcuts**: wdock registers its shortcuts with `RegisterHotKey` (no keyboard hook), only on combinations Windows does not use, so Windows' own shortcuts (Alt+Tab, Win+Tab, Win+Shift+S, ...) keep working.
 - **Rendering**: Direct2D on the CPU (WARP) by default, composed with DirectComposition and DWM acrylic. Everything is event-driven; no timer runs while nothing changes.
 
 ## Installation
@@ -226,9 +226,13 @@ Quit wdock before installing over a running copy.
 | Keys | Action |
 |---|---|
 | Win+Alt+Space | Launcher |
+| Win+Alt+O | Overview of the current desktop's windows |
+| Win+Alt+V | Clipboard text history |
+| Win+Alt+F | Bookmarks and file groups |
+| Win+Ctrl+Left / Right | Previous / next virtual desktop (Windows' own shortcut) |
 | Ctrl+Alt+Shift+Q | Quit wdock and bring explorer's taskbar back |
 
-If another app already owns Win+Alt+Space, wdock logs it and the launcher stays on the top bar button. Virtual desktops and the overview are reached with the mouse.
+Change or turn off the first four in the `[shortcuts]` section of `config.toml` (for example `overview = "Ctrl+Alt+Tab"`, or `""` to turn it off); the change applies when the file is saved. If another app already owns a shortcut, wdock logs it and skips it; everything stays reachable from the top bar and the launcher. Overview, clipboard and bookmarks do not open while a full-screen app is in front.
 
 ## Settings
 
@@ -258,6 +262,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true) |
+| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+F"`); `""` turns one off |
 
 To use the font in Windows itself, open wdock settings and click **Use font in Windows** (asks for administrator rights; sign out and back in to apply). It substitutes the Segoe UI families and installs missing `.ttf`/`.otf` files from `%LOCALAPPDATA%\wdock\fonts` first. **Windows default font** undoes it. SF Pro is not bundled because Apple does not allow redistribution; see `fonts\README.md`.
 
@@ -321,7 +326,7 @@ The source is in `crates/wdock/src`:
 
 | Path | Contents |
 |---|---|
-| `app.rs` | message loop, the two hotkeys, game mode, AppBar checks |
+| `app.rs` | message loop, shortcuts, game mode, AppBar checks |
 | `ui/` | Direct2D bars, the dock, the island, popups, composition layers |
 | `platform/` | Win32 wrappers, the tray host, AppBars, window events |
 | `services/` | audio, network and Wi-Fi, power, brightness, media session, lyrics bridge, app index, icons |
