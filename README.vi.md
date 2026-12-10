@@ -328,6 +328,10 @@ Mã nguồn nằm trong `crates/wdock/src`:
 
 Ngoài crate: `crates/wdock-setup` (trình cài đặt), `extensions/` (bridge lời bài hát cho Spicetify và extension trình duyệt WDock Lyrics), `scripts/` (cài, gỡ, font Windows). Agent lập trình nên đọc [AGENTS.md](AGENTS.md) trước.
 
+GitHub Actions chạy Clippy (có cảnh báo là build hỏng), các test và test của bridge Spicetify trên Windows cho mỗi pull request và mỗi lần push lên `main`.
+
+Để phát hành: merge commit `Release x.y.z`, rồi push tag `vx.y.z`. Workflow release kiểm tra tag có khớp với version trong `Cargo.toml` không, chạy test, build `wdock-setup-x.y.z.exe`, `wdock-x.y.z-x64.zip` và `SHA256SUMS.txt`, rồi tạo một bản release nháp kèm các file đó. Ghi chú phát hành lấy từ `docs/release-notes/vx.y.z.md` nếu có, không thì dùng ghi chú GitHub tự tạo. Vào trang Releases để công bố bản nháp.
+
 ## Kết quả đo
 
 Bản release trên Windows 11, 2 màn hình 1080p.

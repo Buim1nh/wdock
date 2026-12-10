@@ -1,0 +1,75 @@
+name: Release
+
+# Push a tag like v0.8.0 (after the "Release 0.8.0" commit is on main). The
+# workflow builds the installer, the portable zip and SHA256SUMS.txt, and
+# opens a draft release with them; publish it from the Releases page.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build (for example v0.8.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the tag matches the version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "tag $env:TAG does not match Cargo.toml version $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Tests
+        run: cargo test --release --workspace
+      - name: Build wdock
+        run: cargo build --release -p wdock
+      # agent-usage-bar is optional in the setup; embed it when its repository is reachable.
+      - name: Build agent-usage-bar
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/Buim1nh/agent-usage-bar ../agent-usage-bar
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo build --release --manifest-path ../agent-usage-bar/Cargo.toml
+      - name: Build the setup
+        run: cargo build --release -p wdock-setup
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "dist"
+          New-Item -ItemType Directory $out | Out-Null
+          Copy-Item target/release/wdock-setup.exe "$out/wdock-setup-$env:VERSION.exe"
+          $stage = "stage/wdock-$env:VERSION"
+          New-Item -ItemType Directory "$stage/scripts" -Force | Out-Null
+          Copy-Item target/release/wdock.exe, README.md, README.vi.md, LICENSE, NIGHTLIGHT-LICENSE.txt, KAWARP-LICENSE.txt $stage
+          Copy-Item scripts/*.ps1 "$stage/scripts"
+          Compress-Archive -Path "$stage/*" -DestinationPath "$out/wdock-$env:VERSION-x64.zip"
+          Push-Location $out
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+          Get-Content "$out/SHA256SUMS.txt"
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "docs/release-notes/$env:TAG.md"
+          $files = (Get-ChildItem dist -File).FullName
+          $opts = @('--draft', '--title', "wdock $env:VERSION")
+          if (Test-Path $notes) { $opts += @('--notes-file', $notes) } else { $opts += '--generate-notes' }
+          gh release create $env:TAG @files @opts

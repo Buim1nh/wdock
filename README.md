@@ -329,6 +329,10 @@ The source is in `crates/wdock/src`:
 
 Outside the crate: `crates/wdock-setup` (installer), `extensions/` (Spicetify lyrics bridge and the WDock Lyrics browser extension), `scripts/` (install, uninstall, Windows font). Coding agents should read [AGENTS.md](AGENTS.md) first.
 
+GitHub Actions runs Clippy (warnings fail the build), the tests and the Spicetify bridge tests on Windows for every pull request and push to `main`.
+
+To release: merge the `Release x.y.z` commit, then push the tag `vx.y.z`. The release workflow checks that the tag matches the version in `Cargo.toml`, runs the tests, builds `wdock-setup-x.y.z.exe`, `wdock-x.y.z-x64.zip` and `SHA256SUMS.txt`, and opens a draft release with them. Its notes come from `docs/release-notes/vx.y.z.md` when that file exists, otherwise from GitHub's generated notes. Publish the draft from the Releases page.
+
 ## Measurements
 
 Release build on Windows 11, two 1080p monitors.
