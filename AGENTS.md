@@ -19,7 +19,8 @@ them away for a feature:
   while nothing changes. Animations go to DirectComposition/DWM, not per-frame
   redraws.
 - **Anti-cheat safety:** no code injection into other processes, no keyboard
-  hooks (`SetWindowsHookEx`), only the two `RegisterHotKey` hotkeys.
+  hooks (`SetWindowsHookEx`); shortcuts use `RegisterHotKey` only (the fixed
+  emergency quit plus the configurable `[shortcuts]`).
 - **No network calls.** wdock holds no credentials. The only socket is the
   lyrics bridge listening on `127.0.0.1:43179`, which accepts only the Spotify
   client origin. Anything that needs the internet belongs in a separate app

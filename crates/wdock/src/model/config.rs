@@ -19,6 +19,7 @@ pub struct Config {
     pub dock: DockConfig,
     pub island: IslandConfig,
     pub game_mode: GameModeConfig,
+    pub shortcuts: ShortcutsConfig,
 }
 
 /// Per-app overrides for game mode, by executable name (`cs2.exe`).
@@ -56,6 +57,27 @@ impl GameModeConfig {
 
     pub fn is_empty(&self) -> bool {
         self.always.is_empty() && self.never.is_empty()
+    }
+}
+
+/// Global shortcuts as text (`"Win+Alt+O"`); an empty string turns one off.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ShortcutsConfig {
+    pub launcher: String,
+    pub overview: String,
+    pub clipboard: String,
+    pub bookmarks: String,
+}
+
+impl Default for ShortcutsConfig {
+    fn default() -> Self {
+        Self {
+            launcher: "Win+Alt+Space".into(),
+            overview: "Win+Alt+O".into(),
+            clipboard: "Win+Alt+V".into(),
+            bookmarks: "Win+Alt+F".into(),
+        }
     }
 }
 

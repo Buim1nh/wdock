@@ -3,8 +3,8 @@
 //!
 //! wdock runs on top of explorer (see `explorer`): explorer stays the real
 //! shell with its taskbar hidden, wdock provides the top bar, dock and tray.
-//! Its only shortcuts are the launcher and the emergency quit, registered with
-//! `RegisterHotKey` on combinations explorer does not use.
+//! Shortcuts (the emergency quit plus the configurable `[shortcuts]`) are
+//! registered with `RegisterHotKey`; no keyboard hook.
 //!
 //! Bars are cheap to recreate, so any change to monitors, DPI, theme or the
 //! GPU device simply rebuilds all of them (debounced) from the current config.
@@ -23,8 +23,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
-    VK_Q, VK_SPACE,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_Q,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW,
@@ -39,7 +38,9 @@ use windows::core::{Result, w};
 use crate::Mode;
 use crate::explorer;
 use crate::instance::SingleInstance;
-use crate::model::config::{self, AutoHide, Config, MonitorScope};
+use crate::model::config::{self, AutoHide, Config, MonitorScope, ShortcutsConfig};
+use crate::model::search::Tool;
+use crate::model::shortcuts;
 use crate::model::pins;
 use crate::model::windows::{self as window_model, WindowModel};
 use crate::platform::appbar::{self, Edge};
@@ -66,6 +67,10 @@ use crate::ui::topbar::TopBar;
 /// Ctrl+Alt+Shift+Q always quits wdock, even when the UI is broken.
 const HOTKEY_EMERGENCY_EXIT: i32 = 1;
 const HOTKEY_LAUNCHER: i32 = 2;
+const HOTKEY_OVERVIEW: i32 = 3;
+const HOTKEY_CLIPBOARD: i32 = 4;
+const HOTKEY_BOOKMARKS: i32 = 5;
+const CONFIGURABLE_HOTKEYS: [i32; 4] = [HOTKEY_LAUNCHER, HOTKEY_OVERVIEW, HOTKEY_CLIPBOARD, HOTKEY_BOOKMARKS];
 
 const WM_APP_REBUILD: u32 = WM_APP + 1;
 /// The window model changed outside a WinEvent batch (pinning).
@@ -228,6 +233,7 @@ impl Shell {
     fn rebuild(&mut self) {
         self.destroy_bars();
         wininfo::set_game_rules(&self.config.game_mode);
+        register_shortcuts(main_hwnd(), &self.config.shortcuts);
         crate::ui::text::set_ui_font(&self.config.appearance.font);
         island::configure(&self.config.island);
         self.configure_clipboard();
@@ -634,17 +640,50 @@ pub fn run(mode: Mode) -> Result<()> {
 fn register_hotkeys(hwnd: HWND) -> Result<()> {
     unsafe {
         RegisterHotKey(Some(hwnd), HOTKEY_EMERGENCY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_Q.0.into())?;
-        if RegisterHotKey(Some(hwnd), HOTKEY_LAUNCHER, MOD_WIN | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0.into()).is_err() {
-            log::warn!("Win+Alt+Space is taken by another app; the launcher stays on the top bar button");
-        }
     }
     Ok(())
 }
 
-fn unregister_hotkeys(hwnd: HWND) {
-    for id in [HOTKEY_EMERGENCY_EXIT, HOTKEY_LAUNCHER] {
+thread_local! {
+    /// The shortcuts registered now, so a rebuild with the same config skips the work.
+    static SHORTCUTS: RefCell<Option<ShortcutsConfig>> = const { RefCell::new(None) };
+}
+
+/// (Re)registers the configurable shortcuts when they changed. Only
+/// `RegisterHotKey`: no keyboard hook, nothing another process can see.
+fn register_shortcuts(hwnd: HWND, config: &ShortcutsConfig) {
+    if SHORTCUTS.with_borrow(|current| current.as_ref() == Some(config)) {
+        return;
+    }
+    for id in CONFIGURABLE_HOTKEYS {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
     }
+    let wanted = [
+        (HOTKEY_LAUNCHER, "launcher", &config.launcher),
+        (HOTKEY_OVERVIEW, "overview", &config.overview),
+        (HOTKEY_CLIPBOARD, "clipboard", &config.clipboard),
+        (HOTKEY_BOOKMARKS, "bookmarks", &config.bookmarks),
+    ];
+    for (id, name, text) in wanted {
+        match shortcuts::parse(text) {
+            Ok(None) => {}
+            Ok(Some(shortcut)) => {
+                let modifiers = HOT_KEY_MODIFIERS(shortcut.modifiers) | MOD_NOREPEAT;
+                if unsafe { RegisterHotKey(Some(hwnd), id, modifiers, shortcut.vk) }.is_err() {
+                    log::warn!("shortcut {name} = \"{text}\" is taken by another app; skipped");
+                }
+            }
+            Err(err) => log::warn!("shortcut {name}: {err}"),
+        }
+    }
+    SHORTCUTS.set(Some(config.clone()));
+}
+
+fn unregister_hotkeys(hwnd: HWND) {
+    for id in [HOTKEY_EMERGENCY_EXIT].into_iter().chain(CONFIGURABLE_HOTKEYS) {
+        let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
+    }
+    SHORTCUTS.set(None);
 }
 
 /// Hidden top-level window: unlike a message-only window it receives
@@ -836,6 +875,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let _ = unsafe { DestroyWindow(hwnd) };
                 }
                 HOTKEY_LAUNCHER => open_launcher(hwnd),
+                HOTKEY_OVERVIEW if !popup::game_mode() => popup::toggle_overview(),
+                HOTKEY_CLIPBOARD => popup::toggle_tool_at_cursor(Tool::Clipboard),
+                HOTKEY_BOOKMARKS => popup::toggle_tool_at_cursor(Tool::Bookmarks),
                 _ => {}
             }
             LRESULT(0)
