@@ -140,6 +140,14 @@ While a full-screen app (a game, a full-screen video, F11 in a browser) is in fr
 
 Games that run exclusive full screen at another resolution (for example CS2/CS:GO stretched to 4:3 at 1440×960) change the display mode as they start. wdock also recognises them by Windows' Direct3D full-screen state, and holds the bar rebuild that a display change normally triggers until the game leaves, so no window appears over the game and knocks it back to the desktop.
 
+To override the detection for one app, list its executable in `config.toml`:
+
+```toml
+[game_mode]
+always = ["cs2.exe"]   # hide the bars while it is in front, even windowed or borderless
+never = ["vlc.exe"]    # keep the bars, even full screen
+```
+
 ## How it works
 
 Explorer stays the Windows shell ("hybrid mode"), and wdock runs alongside it:
@@ -150,7 +158,7 @@ Explorer stays the Windows shell ("hybrid mode"), and wdock runs alongside it:
   - If explorer stops honouring it, wdock registers again, and as a last resort sets the monitor's work area itself (restored on exit).
 - **The dock** reserves no space in smart mode. With `auto_hide = "off"` it registers a bottom AppBar too.
 - **The tray**: wdock owns the window that apps send tray icons to, and forwards the messages it does not handle to explorer's taskbar.
-- **Shortcuts**: wdock registers only two hotkeys with `RegisterHotKey`, Win+Alt+Space and Ctrl+Alt+Shift+Q. Everything else is on the mouse, and Windows' own shortcuts (Alt+Tab, Win+Tab, Win+Shift+S, ...) keep working.
+- **Shortcuts**: wdock registers its shortcuts with `RegisterHotKey` (no keyboard hook), only on combinations Windows does not use, so Windows' own shortcuts (Alt+Tab, Win+Tab, Win+Shift+S, ...) keep working.
 - **Rendering**: Direct2D on the CPU (WARP) by default, composed with DirectComposition and DWM acrylic. Everything is event-driven; no timer runs while nothing changes.
 
 ## Installation
@@ -226,9 +234,13 @@ Quit wdock before installing over a running copy.
 | Keys | Action |
 |---|---|
 | Win+Alt+Space | Launcher |
+| Win+Alt+O | Overview of the current desktop's windows |
+| Win+Alt+V | Clipboard text history |
+| Win+Alt+J | Bookmarks and file groups |
+| Win+Ctrl+Left / Right | Previous / next virtual desktop (Windows' own shortcut) |
 | Ctrl+Alt+Shift+Q | Quit wdock and bring explorer's taskbar back |
 
-If another app already owns Win+Alt+Space, wdock logs it and the launcher stays on the top bar button. Virtual desktops and the overview are reached with the mouse.
+Change or turn off the first four in the `[shortcuts]` section of `config.toml` (for example `overview = "Ctrl+Alt+Tab"`, or `""` to turn it off); the change applies when the file is saved. If another app already owns a shortcut, wdock logs it and skips it; everything stays reachable from the top bar and the launcher. Overview, clipboard and bookmarks do not open while a full-screen app is in front.
 
 ## Settings
 
@@ -241,14 +253,14 @@ Changing options does not need the setup again. Click the status icons in the to
 
 Each change is saved to `config.toml` (comments and other keys are kept) and applies at once. **Open config file** opens the file in your default editor for the other keys.
 
-Keys that are not in the panel (for example `[topbar] height`) still need a restart: press Ctrl+Alt+Shift+Q, then run `Start-ScheduledTask wdock` in PowerShell, or sign out and back in.
+Keys that are not in the panel (for example `[topbar] height`) can be edited in the file; they apply as soon as it is saved.
 
 ## Configuration
 
 The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a commented template on first run.
 
 - Save it as UTF-8 without a BOM.
-- Edits made in the file apply after a restart: press Ctrl+Alt+Shift+Q, then run `Start-ScheduledTask wdock` in PowerShell, or sign out and back in.
+- Edits apply as soon as the file is saved; wdock watches the folder with a change notification, so nothing polls. A file that does not parse is ignored (the reason goes to `wdock.log`) and the running settings stay. While a full-screen app is in front, the change waits until it leaves.
 
 | Section | Main settings |
 |---|---|
@@ -258,6 +270,8 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true) |
+| `[game_mode]` | `always`, `never`: executable names (`"cs2.exe"`) that always or never use game mode |
+| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` turns one off |
 
 To use the font in Windows itself, open wdock settings and click **Use font in Windows** (asks for administrator rights; sign out and back in to apply). It substitutes the Segoe UI families and installs missing `.ttf`/`.otf` files from `%LOCALAPPDATA%\wdock\fonts` first. **Windows default font** undoes it. SF Pro is not bundled because Apple does not allow redistribution; see `fonts\README.md`.
 
@@ -321,13 +335,17 @@ The source is in `crates/wdock/src`:
 
 | Path | Contents |
 |---|---|
-| `app.rs` | message loop, the two hotkeys, game mode, AppBar checks |
+| `app.rs` | message loop, shortcuts, game mode, AppBar checks |
 | `ui/` | Direct2D bars, the dock, the island, popups, composition layers |
 | `platform/` | Win32 wrappers, the tray host, AppBars, window events |
 | `services/` | audio, network and Wi-Fi, power, brightness, media session, lyrics bridge, app index, icons |
 | `model/` | configuration, windows, tray, pins, search, Pomodoro, island file shelf |
 
 Outside the crate: `crates/wdock-setup` (installer), `extensions/` (Spicetify lyrics bridge and the WDock Lyrics browser extension), `scripts/` (install, uninstall, Windows font). Coding agents should read [AGENTS.md](AGENTS.md) first.
+
+GitHub Actions runs Clippy (warnings fail the build), the tests and the Spicetify bridge tests on Windows for every pull request and push to `main`.
+
+To release: merge the `Release x.y.z` commit, then push the tag `vx.y.z`. The release workflow checks that the tag matches the version in `Cargo.toml`, runs the tests, builds `wdock-setup-x.y.z.exe`, `wdock-x.y.z-x64.zip` and `SHA256SUMS.txt`, and opens a draft release with them. Its notes come from `docs/release-notes/vx.y.z.md` when that file exists, otherwise from GitHub's generated notes. Publish the draft from the Releases page.
 
 ## Measurements
 

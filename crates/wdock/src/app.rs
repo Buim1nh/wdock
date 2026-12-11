@@ -3,8 +3,8 @@
 //!
 //! wdock runs on top of explorer (see `explorer`): explorer stays the real
 //! shell with its taskbar hidden, wdock provides the top bar, dock and tray.
-//! Its only shortcuts are the launcher and the emergency quit, registered with
-//! `RegisterHotKey` on combinations explorer does not use.
+//! Shortcuts (the emergency quit plus the configurable `[shortcuts]`) are
+//! registered with `RegisterHotKey`; no keyboard hook.
 //!
 //! Bars are cheap to recreate, so any change to monitors, DPI, theme or the
 //! GPU device simply rebuilds all of them (debounced) from the current config.
@@ -23,8 +23,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
-    VK_Q, VK_SPACE,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_Q,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW,
@@ -39,11 +38,14 @@ use windows::core::{Result, w};
 use crate::Mode;
 use crate::explorer;
 use crate::instance::SingleInstance;
-use crate::model::config::{self, AutoHide, Config, MonitorScope};
+use crate::model::config::{self, AutoHide, Config, MonitorScope, ShortcutsConfig};
+use crate::model::search::Tool;
+use crate::model::shortcuts;
 use crate::model::pins;
 use crate::model::windows::{self as window_model, WindowModel};
 use crate::platform::appbar::{self, Edge};
 use crate::platform::clipboard;
+use crate::platform::config_watch;
 use crate::platform::monitors::{self, Monitor};
 use crate::platform::tray_host::{self, TrayEvent, TrayHost, WM_APP_TRAY};
 use crate::platform::winevents::{self, WM_APP_WINEVENTS};
@@ -65,6 +67,10 @@ use crate::ui::topbar::TopBar;
 /// Ctrl+Alt+Shift+Q always quits wdock, even when the UI is broken.
 const HOTKEY_EMERGENCY_EXIT: i32 = 1;
 const HOTKEY_LAUNCHER: i32 = 2;
+const HOTKEY_OVERVIEW: i32 = 3;
+const HOTKEY_CLIPBOARD: i32 = 4;
+const HOTKEY_BOOKMARKS: i32 = 5;
+const CONFIGURABLE_HOTKEYS: [i32; 4] = [HOTKEY_LAUNCHER, HOTKEY_OVERVIEW, HOTKEY_CLIPBOARD, HOTKEY_BOOKMARKS];
 
 const WM_APP_REBUILD: u32 = WM_APP + 1;
 /// The window model changed outside a WinEvent batch (pinning).
@@ -77,6 +83,8 @@ const WM_APP_ISLAND_APPEARANCE: u32 = WM_APP + 25;
 const WM_APP_LYRICS: u32 = WM_APP + 26;
 /// The user asked for a reload; also posted by `wdock --reload`.
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
+/// config.toml changed on disk (an editor, the setup, or the settings panel).
+const WM_APP_CONFIG_FILE: u32 = WM_APP + 40;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
 /// Any message handled slower than this delays clicks on the bars, tray
@@ -213,10 +221,22 @@ thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
 }
 
+/// Runs `f` on the shell. Windows can *send* a message to the main window (a
+/// power broadcast, for one) while `rebuild` is inside a system call; the
+/// shell is already in use then, so catch up with posted messages afterwards.
+#[track_caller]
 fn with_shell(f: impl FnOnce(&mut Shell)) {
-    SHELL.with_borrow_mut(|shell| {
-        if let Some(shell) = shell {
-            f(shell);
+    let caller = std::panic::Location::caller();
+    SHELL.with(|shell| match shell.try_borrow_mut() {
+        Ok(mut shell) => {
+            if let Some(shell) = shell.as_mut() {
+                f(shell);
+            }
+        }
+        Err(_) => {
+            log::info!("shell busy for the message at {}:{}; catching up later", caller.file(), caller.line());
+            post_main(WM_APP_FULLSCREEN);
+            post_main(WM_APP_NOTIFY);
         }
     });
 }
@@ -224,6 +244,8 @@ fn with_shell(f: impl FnOnce(&mut Shell)) {
 impl Shell {
     fn rebuild(&mut self) {
         self.destroy_bars();
+        wininfo::set_game_rules(&self.config.game_mode);
+        register_shortcuts(main_hwnd(), &self.config.shortcuts);
         crate::ui::text::set_ui_font(&self.config.appearance.font);
         island::configure(&self.config.island);
         self.configure_clipboard();
@@ -443,8 +465,45 @@ impl Shell {
     /// Applies the saved config live. The settings panel is rebuilt with the
     /// bars (its popups are closed by `rebuild`), so it is reopened if it was open.
     fn reload_config(&mut self, hwnd: HWND) {
+        self.apply_config(hwnd, config::load());
+    }
+
+    /// The file changed on disk. Applies it when it parses and differs from
+    /// what runs (the settings panel's own saves were applied already). Under
+    /// a full-screen app the rebuild waits like a display change does.
+    fn config_file_changed(&mut self, hwnd: HWND) {
+        let config = match config::try_load() {
+            Ok(config) => config,
+            Err(err) => {
+                log::warn!("{err}; keeping the running config");
+                return;
+            }
+        };
+        if config == self.config {
+            return;
+        }
+        log::info!("config.toml changed: applying it");
+        let foreground = unsafe { GetForegroundWindow() };
+        if self.fullscreen.is_some() || wininfo::is_fullscreen_app(foreground) {
+            self.adopt(config);
+            self.deferred_rebuild = true;
+            log::info!("config rebuild deferred until the full-screen app leaves");
+            return;
+        }
+        self.apply_config(hwnd, config);
+    }
+
+    /// Takes a new config. Parts that live outside the bars switch at once.
+    fn adopt(&mut self, config: Config) {
+        if config.performance.renderer != self.config.performance.renderer {
+            self.gfx = None;
+        }
+        self.config = config;
+    }
+
+    fn apply_config(&mut self, hwnd: HWND, config: Config) {
         let reopen = popup::settings_reopen();
-        self.config = config::load();
+        self.adopt(config);
         self.rebuild();
         if self.config.island.enabled {
             media::start(hwnd);
@@ -510,6 +569,7 @@ pub fn run(mode: Mode) -> Result<()> {
     }
 
     let config = config::load();
+    wininfo::set_game_rules(&config.game_mode);
     register_hotkeys(hwnd)?;
     window_model::restore_orphans();
     let max_scale = monitors::enumerate().iter().map(|m| m.scale).fold(1.0, f32::max);
@@ -540,6 +600,7 @@ pub fn run(mode: Mode) -> Result<()> {
     }
     model.borrow_mut().scan();
     virtual_desktops::start(hwnd);
+    config_watch::start(hwnd, WM_APP_CONFIG_FILE);
 
     SHELL.with_borrow_mut(|shell| {
         shell
@@ -591,17 +652,50 @@ pub fn run(mode: Mode) -> Result<()> {
 fn register_hotkeys(hwnd: HWND) -> Result<()> {
     unsafe {
         RegisterHotKey(Some(hwnd), HOTKEY_EMERGENCY_EXIT, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_Q.0.into())?;
-        if RegisterHotKey(Some(hwnd), HOTKEY_LAUNCHER, MOD_WIN | MOD_ALT | MOD_NOREPEAT, VK_SPACE.0.into()).is_err() {
-            log::warn!("Win+Alt+Space is taken by another app; the launcher stays on the top bar button");
-        }
     }
     Ok(())
 }
 
-fn unregister_hotkeys(hwnd: HWND) {
-    for id in [HOTKEY_EMERGENCY_EXIT, HOTKEY_LAUNCHER] {
+thread_local! {
+    /// The shortcuts registered now, so a rebuild with the same config skips the work.
+    static SHORTCUTS: RefCell<Option<ShortcutsConfig>> = const { RefCell::new(None) };
+}
+
+/// (Re)registers the configurable shortcuts when they changed. Only
+/// `RegisterHotKey`: no keyboard hook, nothing another process can see.
+fn register_shortcuts(hwnd: HWND, config: &ShortcutsConfig) {
+    if SHORTCUTS.with_borrow(|current| current.as_ref() == Some(config)) {
+        return;
+    }
+    for id in CONFIGURABLE_HOTKEYS {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
     }
+    let wanted = [
+        (HOTKEY_LAUNCHER, "launcher", &config.launcher),
+        (HOTKEY_OVERVIEW, "overview", &config.overview),
+        (HOTKEY_CLIPBOARD, "clipboard", &config.clipboard),
+        (HOTKEY_BOOKMARKS, "bookmarks", &config.bookmarks),
+    ];
+    for (id, name, text) in wanted {
+        match shortcuts::parse(text) {
+            Ok(None) => {}
+            Ok(Some(shortcut)) => {
+                let modifiers = HOT_KEY_MODIFIERS(shortcut.modifiers) | MOD_NOREPEAT;
+                if unsafe { RegisterHotKey(Some(hwnd), id, modifiers, shortcut.vk) }.is_err() {
+                    log::warn!("shortcut {name} = \"{text}\" is taken by another app; skipped");
+                }
+            }
+            Err(err) => log::warn!("shortcut {name}: {err}"),
+        }
+    }
+    SHORTCUTS.set(Some(config.clone()));
+}
+
+fn unregister_hotkeys(hwnd: HWND) {
+    for id in [HOTKEY_EMERGENCY_EXIT].into_iter().chain(CONFIGURABLE_HOTKEYS) {
+        let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
+    }
+    SHORTCUTS.set(None);
 }
 
 /// Hidden top-level window: unlike a message-only window it receives
@@ -793,6 +887,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let _ = unsafe { DestroyWindow(hwnd) };
                 }
                 HOTKEY_LAUNCHER => open_launcher(hwnd),
+                HOTKEY_OVERVIEW if !popup::game_mode() => popup::toggle_overview(),
+                HOTKEY_CLIPBOARD => popup::toggle_tool_at_cursor(Tool::Clipboard),
+                HOTKEY_BOOKMARKS => popup::toggle_tool_at_cursor(Tool::Bookmarks),
                 _ => {}
             }
             LRESULT(0)
@@ -813,6 +910,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_APP_CONFIG => {
             with_shell(|shell| shell.reload_config(hwnd));
+            LRESULT(0)
+        }
+        WM_APP_CONFIG_FILE => {
+            with_shell(|shell| shell.config_file_changed(hwnd));
             LRESULT(0)
         }
         WM_APP_RELOAD => {

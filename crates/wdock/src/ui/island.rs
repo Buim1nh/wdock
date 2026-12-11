@@ -1982,7 +1982,7 @@ mod tests {
         let art = media::Art { width: 1, height: 1, pixels: vec![20, 40, 200, 255] };
         let background = lyrics_background_pixels(Some(&art), &[]);
         assert_ne!(background, fallback);
-        assert!(background.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(background.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
         let invalid = media::Art { width: 2, height: 2, pixels: vec![] };
         assert_eq!(lyrics_background_pixels(Some(&invalid), &[]), fallback);
         assert_ne!(lyrics_background_pixels(Some(&art), &[[240, 20, 10]; 12]), background);

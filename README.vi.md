@@ -136,6 +136,14 @@ Khi có app toàn màn hình ở phía trước (game, video toàn màn hình, F
 
 Game chạy exclusive fullscreen ở độ phân giải khác (ví dụ CS2/CS:GO kéo giãn 4:3 1440×960) sẽ đổi chế độ màn hình khi vào game. wdock nhận ra chúng qua trạng thái Direct3D full screen của Windows, và hoãn việc dựng lại thanh (vốn chạy mỗi khi màn hình đổi) cho tới khi game thoát, nên không có cửa sổ nào hiện đè lên game làm nó văng ra desktop.
 
+Muốn tự quyết cho từng app, ghi tên file chạy của nó vào `config.toml`:
+
+```toml
+[game_mode]
+always = ["cs2.exe"]   # luôn ẩn thanh khi app này ở phía trước, kể cả chạy cửa sổ hoặc borderless
+never = ["vlc.exe"]    # luôn giữ thanh, kể cả khi toàn màn hình
+```
+
 ## Cách hoạt động
 
 Explorer vẫn là shell của Windows ("chế độ lai"), wdock chạy song song với nó:
@@ -146,7 +154,7 @@ Explorer vẫn là shell của Windows ("chế độ lai"), wdock chạy song so
   - Nếu explorer không giữ chỗ, wdock đăng ký lại. Nếu vẫn không được, wdock tự đặt work area cho màn hình đó và trả lại khi thoát.
 - **Dock** ở chế độ smart không giữ chỗ. Với `auto_hide = "off"`, dock đăng ký thêm một AppBar ở đáy.
 - **Khay hệ thống:** wdock giữ cửa sổ mà các app gửi icon khay tới, và chuyển tiếp cho taskbar của explorer những thông điệp nó không xử lý.
-- **Phím tắt:** wdock chỉ đăng ký hai tổ hợp bằng `RegisterHotKey`: Win+Alt+Space và Ctrl+Alt+Shift+Q. Mọi thao tác khác dùng chuột, còn phím tắt của Windows (Alt+Tab, Win+Tab, Win+Shift+S, ...) vẫn hoạt động.
+- **Phím tắt:** wdock đăng ký phím tắt bằng `RegisterHotKey` (không dùng hook bàn phím), chỉ trên các tổ hợp Windows không dùng, nên phím tắt của Windows (Alt+Tab, Win+Tab, Win+Shift+S, ...) vẫn hoạt động.
 - **Vẽ giao diện:** mặc định dùng Direct2D trên CPU (WARP), ghép hình bằng DirectComposition và hiệu ứng acrylic của DWM. Mọi thứ chạy theo sự kiện; khi không có gì thay đổi thì không timer nào chạy.
 
 ## Cài đặt
@@ -222,9 +230,13 @@ Cần thoát wdock trước khi cài đè.
 | Phím | Chức năng |
 |---|---|
 | Win+Alt+Space | Launcher |
+| Win+Alt+O | Overview các cửa sổ của desktop hiện tại |
+| Win+Alt+V | Lịch sử clipboard dạng text |
+| Win+Alt+J | Bookmarks và nhóm file |
+| Win+Ctrl+Trái / Phải | Sang desktop trước / sau (phím tắt có sẵn của Windows) |
 | Ctrl+Alt+Shift+Q | Thoát wdock, trả lại taskbar của explorer |
 
-Nếu Win+Alt+Space đã bị app khác chiếm, wdock ghi vào log và launcher vẫn mở bằng nút trên top bar. Virtual desktop và Overview dùng chuột.
+Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của `config.toml` (ví dụ `overview = "Ctrl+Alt+Tab"`, hoặc `""` để tắt); lưu file là áp dụng. Nếu phím đã bị app khác chiếm, wdock ghi vào log rồi bỏ qua; mọi thứ vẫn mở được từ top bar và launcher. Overview, clipboard và bookmarks không mở khi đang có app toàn màn hình.
 
 ## Tùy chỉnh
 
@@ -238,14 +250,14 @@ Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào
 
 Mỗi thay đổi được lưu vào `config.toml` (giữ nguyên chú thích và các khóa khác) và áp dụng ngay. **Mở file cấu hình** mở file trong trình soạn thảo mặc định, để chỉnh các khóa khác.
 
-Các khóa không có trong panel vẫn cần khởi động lại: bấm Ctrl+Alt+Shift+Q rồi chạy `Start-ScheduledTask wdock` trong PowerShell, hoặc đăng xuất rồi đăng nhập lại.
+Các khóa không có trong panel (ví dụ `[topbar] height`) thì sửa trong file; lưu file là áp dụng ngay.
 
 ## Cấu hình
 
 File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động từ mẫu có chú thích ở lần chạy đầu.
 
 - Lưu file dưới dạng UTF-8 không có BOM.
-- Sửa trực tiếp trong file chỉ có hiệu lực sau khi khởi động lại wdock: bấm Ctrl+Alt+Shift+Q rồi chạy `Start-ScheduledTask wdock` trong PowerShell, hoặc đăng xuất rồi đăng nhập lại.
+- Sửa trong file là áp dụng ngay khi lưu; wdock theo dõi thư mục bằng thông báo thay đổi của Windows nên không phải quét định kỳ. File bị lỗi cú pháp sẽ bị bỏ qua (lý do ghi vào `wdock.log`) và wdock giữ cấu hình đang chạy. Khi đang có app toàn màn hình, thay đổi đợi tới lúc thoát app đó mới áp dụng.
 
 | Mục | Thiết lập chính |
 |---|---|
@@ -255,6 +267,8 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer` |
+| `[game_mode]` | `always`, `never`: tên file chạy (`"cs2.exe"`) luôn bật hoặc không bao giờ bật game mode |
+| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` để tắt |
 
 Để Windows cũng dùng font đó, mở wdock settings và bấm **Use font in Windows** (cần quyền admin; đăng xuất rồi đăng nhập lại để áp dụng). wdock thay các họ font Segoe UI và cài trước các file `.ttf`/`.otf` còn thiếu trong `%LOCALAPPDATA%\wdock\fonts`. **Windows default font** trả lại như cũ. SF Pro không được đóng gói sẵn vì Apple không cho phép phân phối lại; xem `fonts\README.md`.
 
@@ -320,13 +334,17 @@ Mã nguồn nằm trong `crates/wdock/src`:
 
 | Thư mục | Nội dung |
 |---|---|
-| `app.rs` | vòng lặp message, hai phím tắt, game mode, kiểm tra AppBar |
+| `app.rs` | vòng lặp message, phím tắt, game mode, kiểm tra AppBar |
 | `ui/` | các thanh Direct2D, dock, island, popup, lớp composition |
 | `platform/` | lớp bọc Win32, tray host, AppBar, sự kiện cửa sổ |
 | `services/` | âm thanh, mạng và Wi-Fi, nguồn, độ sáng, phiên media, bridge lời bài hát, chỉ mục app, icon |
 | `model/` | cấu hình, cửa sổ, khay, pin, tìm kiếm, Pomodoro, kệ file của Island |
 
 Ngoài crate: `crates/wdock-setup` (trình cài đặt), `extensions/` (bridge lời bài hát cho Spicetify và extension trình duyệt WDock Lyrics), `scripts/` (cài, gỡ, font Windows). Agent lập trình nên đọc [AGENTS.md](AGENTS.md) trước.
+
+GitHub Actions chạy Clippy (có cảnh báo là build hỏng), các test và test của bridge Spicetify trên Windows cho mỗi pull request và mỗi lần push lên `main`.
+
+Để phát hành: merge commit `Release x.y.z`, rồi push tag `vx.y.z`. Workflow release kiểm tra tag có khớp với version trong `Cargo.toml` không, chạy test, build `wdock-setup-x.y.z.exe`, `wdock-x.y.z-x64.zip` và `SHA256SUMS.txt`, rồi tạo một bản release nháp kèm các file đó. Ghi chú phát hành lấy từ `docs/release-notes/vx.y.z.md` nếu có, không thì dùng ghi chú GitHub tự tạo. Vào trang Releases để công bố bản nháp.
 
 ## Kết quả đo
 
