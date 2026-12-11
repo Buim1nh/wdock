@@ -28,13 +28,16 @@ use crate::ui::text;
 const WIDTH: f32 = 300.0;
 const PADDING: f32 = 14.0;
 const TILE: f32 = 52.0;
-const QUICK_TILE_HEIGHT: f32 = 54.0;
+/// Quick toggles sit in a 2x2 grid of wide tiles: icon left, label right.
+const QUICK_TILE_HEIGHT: f32 = 40.0;
 const LABEL: f32 = 22.0;
 const SLIDER_ROW: f32 = 32.0;
 const ICON_BUTTON: f32 = 30.0;
 const POWER_BUTTON: f32 = 38.0;
 const INFO_LINE: f32 = 22.0;
-const OUTPUT_ROW: f32 = 30.0;
+/// Device rows: endpoint name over the device name.
+const OUTPUT_ROW: f32 = 38.0;
+const SETTINGS_ROW: f32 = 36.0;
 const GAP: f32 = 10.0;
 const TIMER_CONFIRM: usize = 1;
 const TIMER_PANEL_ANIMATE: usize = 2;
@@ -51,6 +54,18 @@ fn animate_panel(progress: f32, open: bool) -> (f32, bool) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Panel { Wifi, Bluetooth, Projection }
+
+/// Windows names audio endpoints "Speakers (Realtek Audio)": the endpoint,
+/// then the device in brackets. Split so each can be shown on its own.
+fn split_device_name(name: &str) -> (&str, Option<&str>) {
+    if let Some(open) = name.find(" (")
+        && let Some(inner) = name[open + 2..].strip_suffix(')')
+        && !inner.is_empty()
+    {
+        return (&name[..open], Some(inner));
+    }
+    (name, None)
+}
 
 fn accordion(current: Option<Panel>, clicked: Panel) -> Option<Panel> {
     if current == Some(clicked) { None } else { Some(clicked) }
@@ -218,13 +233,13 @@ impl QuickSettingsView {
             y += (bottom - top + GAP * s / 2.0) * self.bluetooth_progress;
         }
 
-        let tile_gap = 5.0 * s;
-        let tile_width = (right - left - 3.0 * tile_gap) / 4.0;
+        let tile_width = (right - left - GAP * s) / 2.0;
         for (i, (hit, _, _)) in QUICK_TILES.iter().enumerate() {
-            let x = left + i as f32 * (tile_width + tile_gap);
-            self.targets.push((*hit, rect(x, y, x + tile_width, y + QUICK_TILE_HEIGHT * s)));
+            let x = left + (i % 2) as f32 * (tile_width + GAP * s);
+            let top = y + (i / 2) as f32 * (QUICK_TILE_HEIGHT + GAP) * s;
+            self.targets.push((*hit, rect(x, top, x + tile_width, top + QUICK_TILE_HEIGHT * s)));
         }
-        y += (QUICK_TILE_HEIGHT * s) + GAP * s;
+        y += (2.0 * QUICK_TILE_HEIGHT + 2.0 * GAP) * s;
 
         if self.expanded == Some(Panel::Projection) {
             for i in 0..4 {
@@ -277,12 +292,12 @@ impl QuickSettingsView {
             slider(Hit::Brightness(i), &mut y, &mut self.targets, &mut self.tracks);
         }
         if self.status.battery.is_some() {
-            self.targets.push((Hit::Battery, rect(left, y, right, y + 36.0 * s)));
-            y += (36.0 + GAP) * s;
+            self.targets.push((Hit::Battery, rect(left, y, right, y + SETTINGS_ROW * s)));
+            y += (SETTINGS_ROW + GAP) * s;
         }
 
-        self.targets.push((Hit::WdockSettings, rect(left, y, right, y + 30.0 * s)));
-        y += (30.0 + GAP) * s;
+        self.targets.push((Hit::WdockSettings, rect(left, y, right, y + SETTINGS_ROW * s)));
+        y += (SETTINGS_ROW + GAP) * s;
 
         y += 4.0 * s;
         let count = POWER_ROW.len() as f32;
@@ -409,6 +424,13 @@ impl View for QuickSettingsView {
 
     fn window_corner_radius(&self) -> Option<f32> { Some(PANEL_RADIUS) }
 
+    fn key_down(&mut self, vk: u16) -> bool {
+        if vk == windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0 {
+            bar::close(self.hwnd);
+        }
+        false
+    }
+
     /// Right-aligned under the status icons.
     fn frame(&self) -> Option<RECT> {
         let width = (WIDTH * self.scale).round() as i32;
@@ -456,17 +478,18 @@ impl View for QuickSettingsView {
                 unsafe { cx.dc.FillRoundedRectangle(&rounded(rect(0.0, 0.0, cx.width, cx.height), PANEL_RADIUS * s), &brush) };
             }
         let format = |family, size: f32, weight, align| text::format_px(&cx.gfx.dwrite, family, size * s, weight, align, false);
-        let (Ok(bold), Ok(normal), Ok(small), Ok(right_aligned), Ok(icon), Ok(big_icon)) = (
+        let (Ok(bold), Ok(normal), Ok(small), Ok(right_aligned), Ok(icon), Ok(big_icon), Ok(caption)) = (
             format(text::UI_FONT, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING),
             format(text::UI_FONT, 12.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING),
             format(text::UI_FONT, 11.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER),
             format(text::UI_FONT, 12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING),
             format(text::ICON_FONT, 14.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER),
             format(text::ICON_FONT, 16.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER),
+            format(text::UI_FONT, 11.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING),
         ) else {
             return;
         };
-        for format in [&normal, &right_aligned] {
+        for format in [&normal, &right_aligned, &caption] {
             let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
             unsafe {
                 let sign = cx.gfx.dwrite.CreateEllipsisTrimmingSign(format).ok();
@@ -493,7 +516,8 @@ impl View for QuickSettingsView {
                     fill(r, 16.0 * s, plate_color(hit));
                     let (glyph, title, mut detail) = match &self.status.network {
                         NetState::Wifi { ssid, signal } => (glyphs::WIFI, "Wi-Fi", format!("{ssid} · {signal}%")),
-                        NetState::Wired => (glyphs::ETHERNET, "Ethernet", "Connected".to_owned()),
+                        // The row also opens the Wi-Fi list, so a wired PC titles it "Network", not "Ethernet".
+                        NetState::Wired => (glyphs::ETHERNET, "Network", "Ethernet connected".to_owned()),
                         NetState::Offline => (glyphs::WIFI, "Network", "Not connected".to_owned()),
                     };
                     if self.status.portal == Portal::Detected {
@@ -542,10 +566,10 @@ impl View for QuickSettingsView {
                 Hit::Projection | Hit::NightLight | Hit::EnergySaver | Hit::Airplane => {
                     let (_, glyph, label) = QUICK_TILES.iter().find(|(h, _, _)| *h == hit).unwrap();
                     let active = match hit { Hit::EnergySaver => self.energy_saver == Some(true), Hit::NightLight => self.night_light == Some(true), Hit::Airplane => self.airplane == Some(true), _ => false };
-                    fill(r, 10.0 * s, if active { theme.accent } else { plate_color(hit) });
+                    fill(r, 12.0 * s, if active { theme.accent } else { plate_color(hit) });
                     let color = if active { theme.on_accent } else { theme.text };
-                    text::draw(cx, glyph, &big_icon, rect(r.left, r.top + 5.0*s, r.right, r.top + 28.0*s), color);
-                    text::draw(cx, label, &small, rect(r.left + 2.0*s, r.top + 30.0*s, r.right - 2.0*s, r.bottom - 3.0*s), color);
+                    text::draw(cx, glyph, &big_icon, rect(r.left + 6.0 * s, r.top, r.left + 36.0 * s, r.bottom), color);
+                    text::draw(cx, label, &normal, rect(r.left + 38.0 * s, r.top, r.right - 8.0 * s, r.bottom), color);
                 }
                 Hit::Mute => {
                     let muted = self.status.volume.is_some_and(|v| v.muted);
@@ -566,7 +590,8 @@ impl View for QuickSettingsView {
                 Hit::InputToggle | Hit::OutputToggle => {
                     if let Some(current) = (if hit == Hit::InputToggle { &self.inputs } else { &self.outputs }).iter().find(|o| o.default) {
                         let color = if self.hot == Some(hit) { theme.text } else { theme.text_dim };
-                        text::draw(cx, &current.name, &right_aligned, rect(r.left, r.top, r.right - 22.0 * s, r.bottom), color);
+                        let (endpoint, device) = split_device_name(&current.name);
+                        text::draw(cx, device.unwrap_or(endpoint), &right_aligned, rect(r.left, r.top, r.right - 22.0 * s, r.bottom), color);
                         let chevron = if if hit == Hit::InputToggle { self.inputs_open } else { self.outputs_open } { glyphs::CHEVRON_UP } else { glyphs::CHEVRON_DOWN };
                         text::draw(cx, chevron, &icon, rect(r.right - 20.0 * s, r.top, r.right, r.bottom), color);
                     }
@@ -586,7 +611,15 @@ impl View for QuickSettingsView {
                     }};
                     text::draw(cx, glyph, &icon, rect(r.left, r.top, r.left + 30.0 * s, r.bottom), theme.text);
                     let name_color = if output.default { theme.accent } else { theme.text };
-                    text::draw(cx, &output.name, &normal, rect(r.left + 36.0 * s, r.top, r.right - 26.0 * s, r.bottom), name_color);
+                    let name_rect = rect(r.left + 36.0 * s, r.top, r.right - 26.0 * s, r.bottom);
+                    match split_device_name(&output.name) {
+                        (endpoint, Some(device)) => {
+                            let mid = (r.top + r.bottom) / 2.0;
+                            text::draw(cx, endpoint, &normal, rect(name_rect.left, r.top + 2.0 * s, name_rect.right, mid + 1.0 * s), name_color);
+                            text::draw(cx, device, &caption, rect(name_rect.left, mid - 1.0 * s, name_rect.right, r.bottom - 2.0 * s), theme.text_dim);
+                        }
+                        (name, None) => text::draw(cx, name, &normal, name_rect, name_color),
+                    }
                     if output.default {
                         text::draw(cx, glyphs::CHECK, &icon, rect(r.right - 26.0 * s, r.top, r.right, r.bottom), theme.accent);
                     }
@@ -612,8 +645,12 @@ impl View for QuickSettingsView {
                     if knob_x > track.left {
                         fill(rect(track.left, track.top, knob_x, track.bottom), 5.0 * s, theme.accent);
                     }
+                    // A light knob on every accent and theme (on_accent turns black on light accents).
                     let knob = rect(knob_x - inset, mid - inset, knob_x + inset, mid + inset);
-                    fill(knob, inset, theme.on_accent);
+                    fill(knob, inset, crate::ui::gfx::rgba(255, 255, 255, 1.0));
+                    if let Ok(brush) = cx.gfx.brush(crate::ui::gfx::rgba(0, 0, 0, if theme.dark { 0.35 } else { 0.18 })) {
+                        unsafe { cx.dc.DrawRoundedRectangle(&rounded(knob, inset), &brush, s.max(1.0) * 0.75, None) };
+                    }
                     let percent = format!("{}%", (value * 100.0).round() as u32);
                     text::draw(cx, &percent, &right_aligned, rect(r.right, r.top, r.right + 40.0 * s, r.bottom), theme.text_dim);
                 }
@@ -646,9 +683,9 @@ impl View for QuickSettingsView {
                     }
                 }
                 Hit::WdockSettings => {
-                    fill(r, 12.0 * s, plate_color(hit));
-                    text::draw(cx, glyphs::SETTINGS, &icon, rect(r.left + 8.0 * s, r.top, r.left + 34.0 * s, r.bottom), theme.text);
-                    text::draw(cx, "wdock settings", &normal, rect(r.left + 34.0 * s, r.top, r.right - 8.0 * s, r.bottom), theme.text);
+                    fill(r, 14.0 * s, plate_color(hit));
+                    text::draw(cx, glyphs::SETTINGS, &icon, rect(r.left + 12.0 * s, r.top, r.left + 31.0 * s, r.bottom), theme.text);
+                    text::draw(cx, "wdock settings", &bold, rect(r.left + 40.0 * s, r.top, r.right - 12.0 * s, r.bottom), theme.text);
                 }
                 Hit::Session(_) | Hit::Settings => {
                     let armed = matches!(hit, Hit::Session(a) if self.confirm == Some(a));
@@ -898,6 +935,14 @@ mod tests {
             assert!(view.targets.iter().any(|(hit, _)| *hit == Hit::MicMute));
             assert!(view.targets.iter().any(|(hit, _)| *hit == Hit::Camera));
         }
+    }
+
+    #[test]
+    fn device_names_split_into_endpoint_and_device() {
+        assert_eq!(split_device_name("Speakers (High Definition Audio Device)"), ("Speakers", Some("High Definition Audio Device")));
+        assert_eq!(split_device_name("Microphone (MCHOSE V9 (Wireless))"), ("Microphone", Some("MCHOSE V9 (Wireless)")));
+        assert_eq!(split_device_name("Headphones"), ("Headphones", None));
+        assert_eq!(split_device_name("Odd ()"), ("Odd ()", None));
     }
 
     #[test]
