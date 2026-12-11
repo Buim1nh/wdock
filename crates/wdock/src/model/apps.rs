@@ -16,7 +16,7 @@ use windows::core::{HSTRING, Interface};
 
 use crate::paths;
 use crate::platform::wininfo;
-use crate::services::icons;
+use crate::services::{icon_cache, icons};
 
 const APPS_FOLDER: &str = r"shell:appsfolder\";
 
@@ -70,6 +70,9 @@ impl Pinned {
     }
 
     pub fn resolve(wic: &IWICImagingFactory, target: &str, icon_px: u32) -> Option<Self> {
+        if let Some(hit) = icon_cache::get(wic, "pin", target, icon_px).filter(|e| e.icon.is_some()) {
+            return Some(Self { target: target.to_owned(), name: hit.name, aumid: hit.aumid, exe: hit.exe, icon: hit.icon });
+        }
         let item: IShellItem2 = match unsafe { SHCreateItemFromParsingName(&HSTRING::from(target), None) } {
             Ok(item) => item,
             Err(err) => {
@@ -102,6 +105,12 @@ impl Pinned {
             Err(_) => (target.to_owned(), None),
         };
         log::debug!("pinned {name}: aumid={aumid:?} exe={exe:?}");
+        if icon.is_some() {
+            let entry = icon_cache::Entry { name, aumid, exe, launch: None, icon };
+            icon_cache::put("pin", target, icon_px, &entry);
+            let icon_cache::Entry { name, aumid, exe, icon, .. } = entry;
+            return Some(Self { target: target.to_owned(), name, aumid, exe, icon });
+        }
         Some(Self { target: target.to_owned(), name, aumid, exe, icon })
     }
 }
@@ -134,7 +143,35 @@ impl AppInfo {
         let Some(wic) = wic else {
             return Self { name: fallback_name, icon: None, launch: identity.exe.clone(), first_seen };
         };
+        // A window of a process we could not query has no path to check an entry against.
+        let cache_key = (!identity.exe.starts_with("hwnd:")).then(|| match &identity.aumid {
+            Some(aumid) => format!("aumid:{aumid}"),
+            None => identity.exe.clone(),
+        });
+        if let Some(key) = &cache_key
+            && let Some(hit) = icon_cache::get(wic, "app", key, icon_px).filter(|e| e.icon.is_some())
+            && hit.exe.as_deref() == Some(identity.exe.as_str())
+        {
+            let launch = hit.launch.unwrap_or_else(|| identity.exe.clone());
+            return Self { name: hit.name, icon: hit.icon, launch, first_seen };
+        }
+        let info = Self::resolve_shell(wic, identity, icon_px, first_seen, fallback_name);
+        if let (Some(key), Some(_)) = (&cache_key, &info.icon) {
+            let entry = icon_cache::Entry {
+                name: info.name,
+                aumid: identity.aumid.clone(),
+                exe: Some(identity.exe.clone()),
+                launch: Some(info.launch),
+                icon: info.icon,
+            };
+            icon_cache::put("app", key, icon_px, &entry);
+            let launch = entry.launch.unwrap_or_default();
+            return Self { name: entry.name, icon: entry.icon, launch, first_seen };
+        }
+        info
+    }
 
+    fn resolve_shell(wic: &IWICImagingFactory, identity: &Identity, icon_px: u32, first_seen: u64, fallback_name: String) -> Self {
         if let Some(aumid) = &identity.aumid {
             let target = format!(r"shell:AppsFolder\{aumid}");
             if let Ok(icon) = icons::load(wic, &target, icon_px) {
