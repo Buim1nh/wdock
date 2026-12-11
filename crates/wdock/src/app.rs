@@ -213,10 +213,22 @@ thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
 }
 
+/// Runs `f` on the shell. Windows can *send* a message to the main window (a
+/// power broadcast, for one) while `rebuild` is inside a system call; the
+/// shell is already in use then, so catch up with posted messages afterwards.
+#[track_caller]
 fn with_shell(f: impl FnOnce(&mut Shell)) {
-    SHELL.with_borrow_mut(|shell| {
-        if let Some(shell) = shell {
-            f(shell);
+    let caller = std::panic::Location::caller();
+    SHELL.with(|shell| match shell.try_borrow_mut() {
+        Ok(mut shell) => {
+            if let Some(shell) = shell.as_mut() {
+                f(shell);
+            }
+        }
+        Err(_) => {
+            log::info!("shell busy for the message at {}:{}; catching up later", caller.file(), caller.line());
+            post_main(WM_APP_FULLSCREEN);
+            post_main(WM_APP_NOTIFY);
         }
     });
 }
