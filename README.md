@@ -140,6 +140,14 @@ While a full-screen app (a game, a full-screen video, F11 in a browser) is in fr
 
 Games that run exclusive full screen at another resolution (for example CS2/CS:GO stretched to 4:3 at 1440×960) change the display mode as they start. wdock also recognises them by Windows' Direct3D full-screen state, and holds the bar rebuild that a display change normally triggers until the game leaves, so no window appears over the game and knocks it back to the desktop.
 
+To override the detection for one app, list its executable in `config.toml`:
+
+```toml
+[game_mode]
+always = ["cs2.exe"]   # hide the bars while it is in front, even windowed or borderless
+never = ["vlc.exe"]    # keep the bars, even full screen
+```
+
 ## How it works
 
 Explorer stays the Windows shell ("hybrid mode"), and wdock runs alongside it:
@@ -258,6 +266,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true) |
+| `[game_mode]` | `always`, `never`: executable names (`"cs2.exe"`) that always or never use game mode |
 
 To use the font in Windows itself, open wdock settings and click **Use font in Windows** (asks for administrator rights; sign out and back in to apply). It substitutes the Segoe UI families and installs missing `.ttf`/`.otf` files from `%LOCALAPPDATA%\wdock\fonts` first. **Windows default font** undoes it. SF Pro is not bundled because Apple does not allow redistribution; see `fonts\README.md`.
 
