@@ -228,7 +228,7 @@ Quit wdock before installing over a running copy.
 | Win+Alt+Space | Launcher |
 | Win+Alt+O | Overview of the current desktop's windows |
 | Win+Alt+V | Clipboard text history |
-| Win+Alt+F | Bookmarks and file groups |
+| Win+Alt+J | Bookmarks and file groups |
 | Win+Ctrl+Left / Right | Previous / next virtual desktop (Windows' own shortcut) |
 | Ctrl+Alt+Shift+Q | Quit wdock and bring explorer's taskbar back |
 
@@ -262,7 +262,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true) |
-| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+F"`); `""` turns one off |
+| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` turns one off |
 
 To use the font in Windows itself, open wdock settings and click **Use font in Windows** (asks for administrator rights; sign out and back in to apply). It substitutes the Segoe UI families and installs missing `.ttf`/`.otf` files from `%LOCALAPPDATA%\wdock\fonts` first. **Windows default font** undoes it. SF Pro is not bundled because Apple does not allow redistribution; see `fonts\README.md`.
 

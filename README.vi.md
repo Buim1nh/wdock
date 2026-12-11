@@ -224,7 +224,7 @@ Cần thoát wdock trước khi cài đè.
 | Win+Alt+Space | Launcher |
 | Win+Alt+O | Overview các cửa sổ của desktop hiện tại |
 | Win+Alt+V | Lịch sử clipboard dạng text |
-| Win+Alt+F | Bookmarks và nhóm file |
+| Win+Alt+J | Bookmarks và nhóm file |
 | Win+Ctrl+Trái / Phải | Sang desktop trước / sau (phím tắt có sẵn của Windows) |
 | Ctrl+Alt+Shift+Q | Thoát wdock, trả lại taskbar của explorer |
 
@@ -259,7 +259,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
 | `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors`, `windows`, `auto_hide`, `pinned` |
 | `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer` |
-| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+F"`); `""` để tắt |
+| `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` để tắt |
 
 Để Windows cũng dùng font đó, mở wdock settings và bấm **Use font in Windows** (cần quyền admin; đăng xuất rồi đăng nhập lại để áp dụng). wdock thay các họ font Segoe UI và cài trước các file `.ttf`/`.otf` còn thiếu trong `%LOCALAPPDATA%\wdock\fonts`. **Windows default font** trả lại như cũ. SF Pro không được đóng gói sẵn vì Apple không cho phép phân phối lại; xem `fonts\README.md`.
 

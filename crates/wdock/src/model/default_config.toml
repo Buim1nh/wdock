@@ -72,7 +72,7 @@ overview = "Win+Alt+O"
 # Clipboard text history (turn on island.clipboard_history to collect it).
 clipboard = "Win+Alt+V"
 # Bookmarks and file groups.
-bookmarks = "Win+Alt+F"
+bookmarks = "Win+Alt+J"
 
 [island]
 # A Dynamic Island-style pill at the top centre of every monitor: now playing

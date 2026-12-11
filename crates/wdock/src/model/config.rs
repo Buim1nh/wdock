@@ -37,7 +37,7 @@ impl Default for ShortcutsConfig {
             launcher: "Win+Alt+Space".into(),
             overview: "Win+Alt+O".into(),
             clipboard: "Win+Alt+V".into(),
-            bookmarks: "Win+Alt+F".into(),
+            bookmarks: "Win+Alt+J".into(),
         }
     }
 }
