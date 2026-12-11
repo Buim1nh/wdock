@@ -44,6 +44,7 @@ use crate::model::pins;
 use crate::model::windows::{self as window_model, WindowModel};
 use crate::platform::appbar::{self, Edge};
 use crate::platform::clipboard;
+use crate::platform::config_watch;
 use crate::platform::monitors::{self, Monitor};
 use crate::platform::tray_host::{self, TrayEvent, TrayHost, WM_APP_TRAY};
 use crate::platform::winevents::{self, WM_APP_WINEVENTS};
@@ -77,6 +78,8 @@ const WM_APP_ISLAND_APPEARANCE: u32 = WM_APP + 25;
 const WM_APP_LYRICS: u32 = WM_APP + 26;
 /// The user asked for a reload; also posted by `wdock --reload`.
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
+/// config.toml changed on disk (an editor, the setup, or the settings panel).
+const WM_APP_CONFIG_FILE: u32 = WM_APP + 40;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
 /// Any message handled slower than this delays clicks on the bars, tray
@@ -443,8 +446,45 @@ impl Shell {
     /// Applies the saved config live. The settings panel is rebuilt with the
     /// bars (its popups are closed by `rebuild`), so it is reopened if it was open.
     fn reload_config(&mut self, hwnd: HWND) {
+        self.apply_config(hwnd, config::load());
+    }
+
+    /// The file changed on disk. Applies it when it parses and differs from
+    /// what runs (the settings panel's own saves were applied already). Under
+    /// a full-screen app the rebuild waits like a display change does.
+    fn config_file_changed(&mut self, hwnd: HWND) {
+        let config = match config::try_load() {
+            Ok(config) => config,
+            Err(err) => {
+                log::warn!("{err}; keeping the running config");
+                return;
+            }
+        };
+        if config == self.config {
+            return;
+        }
+        log::info!("config.toml changed: applying it");
+        let foreground = unsafe { GetForegroundWindow() };
+        if self.fullscreen.is_some() || wininfo::is_fullscreen_app(foreground) {
+            self.adopt(config);
+            self.deferred_rebuild = true;
+            log::info!("config rebuild deferred until the full-screen app leaves");
+            return;
+        }
+        self.apply_config(hwnd, config);
+    }
+
+    /// Takes a new config. Parts that live outside the bars switch at once.
+    fn adopt(&mut self, config: Config) {
+        if config.performance.renderer != self.config.performance.renderer {
+            self.gfx = None;
+        }
+        self.config = config;
+    }
+
+    fn apply_config(&mut self, hwnd: HWND, config: Config) {
         let reopen = popup::settings_reopen();
-        self.config = config::load();
+        self.adopt(config);
         self.rebuild();
         if self.config.island.enabled {
             media::start(hwnd);
@@ -540,6 +580,7 @@ pub fn run(mode: Mode) -> Result<()> {
     }
     model.borrow_mut().scan();
     virtual_desktops::start(hwnd);
+    config_watch::start(hwnd, WM_APP_CONFIG_FILE);
 
     SHELL.with_borrow_mut(|shell| {
         shell
@@ -813,6 +854,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_APP_CONFIG => {
             with_shell(|shell| shell.reload_config(hwnd));
+            LRESULT(0)
+        }
+        WM_APP_CONFIG_FILE => {
+            with_shell(|shell| shell.config_file_changed(hwnd));
             LRESULT(0)
         }
         WM_APP_RELOAD => {

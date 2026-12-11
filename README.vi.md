@@ -238,14 +238,14 @@ Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào
 
 Mỗi thay đổi được lưu vào `config.toml` (giữ nguyên chú thích và các khóa khác) và áp dụng ngay. **Mở file cấu hình** mở file trong trình soạn thảo mặc định, để chỉnh các khóa khác.
 
-Các khóa không có trong panel vẫn cần khởi động lại: bấm Ctrl+Alt+Shift+Q rồi chạy `Start-ScheduledTask wdock` trong PowerShell, hoặc đăng xuất rồi đăng nhập lại.
+Các khóa không có trong panel (ví dụ `[topbar] height`) thì sửa trong file; lưu file là áp dụng ngay.
 
 ## Cấu hình
 
 File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động từ mẫu có chú thích ở lần chạy đầu.
 
 - Lưu file dưới dạng UTF-8 không có BOM.
-- Sửa trực tiếp trong file chỉ có hiệu lực sau khi khởi động lại wdock: bấm Ctrl+Alt+Shift+Q rồi chạy `Start-ScheduledTask wdock` trong PowerShell, hoặc đăng xuất rồi đăng nhập lại.
+- Sửa trong file là áp dụng ngay khi lưu; wdock theo dõi thư mục bằng thông báo thay đổi của Windows nên không phải quét định kỳ. File bị lỗi cú pháp sẽ bị bỏ qua (lý do ghi vào `wdock.log`) và wdock giữ cấu hình đang chạy. Khi đang có app toàn màn hình, thay đổi đợi tới lúc thoát app đó mới áp dụng.
 
 | Mục | Thiết lập chính |
 |---|---|
