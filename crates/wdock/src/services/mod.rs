@@ -6,6 +6,7 @@
 pub mod apps_index;
 pub mod audio;
 pub mod bluetooth;
+pub mod file_index;
 pub mod brightness;
 pub mod icon_cache;
 pub mod icons;
