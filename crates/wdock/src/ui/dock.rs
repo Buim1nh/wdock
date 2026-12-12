@@ -1298,6 +1298,86 @@ impl View for Dock {
     }
 }
 
+/// Follow mode: a 1 px strip along a monitor's bottom edge. Nearly
+/// transparent (fully transparent layered windows get no mouse input); the
+/// first mouse move over it posts `msg` to `notify` with the monitor.
+pub fn create_trigger(monitor: &Monitor, notify: HWND, msg: u32) -> Result<HWND> {
+    use windows::Win32::Foundation::{COLORREF, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, LWA_ALPHA, PostMessageW, RegisterClassW,
+        SetLayeredWindowAttributes, SetWindowLongPtrW, WM_MOUSEMOVE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    };
+    use windows::core::w;
+
+    /// Where the trigger reports to, kept in the window's user data.
+    struct Target {
+        notify: isize,
+        msg: u32,
+        monitor: isize,
+    }
+
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let target = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut Target;
+        match msg {
+            WM_MOUSEMOVE if !target.is_null() => {
+                let t = unsafe { &*target };
+                let _ = unsafe { PostMessageW(Some(HWND(t.notify as *mut _)), t.msg, WPARAM(0), LPARAM(t.monitor)) };
+                LRESULT(0)
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_NCDESTROY if !target.is_null() => {
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    drop(Box::from_raw(target));
+                }
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    let instance = unsafe { GetModuleHandleW(None)? };
+    REGISTERED.call_once(|| {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: instance.into(),
+            lpszClassName: w!("wdock.DockTrigger"),
+            ..Default::default()
+        };
+        unsafe { RegisterClassW(&class) };
+    });
+    let m = monitor.rect;
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            w!("wdock.DockTrigger"),
+            w!(""),
+            WS_POPUP,
+            m.left,
+            m.bottom - 1,
+            m.right - m.left,
+            1,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?
+    };
+    let target = Box::new(Target { notify: notify.0 as isize, msg, monitor: monitor.handle.0 as isize });
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(target) as isize);
+        SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA)?;
+    }
+    Ok(hwnd)
+}
+
+pub fn show_trigger(hwnd: HWND, show: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+    let _ = unsafe { ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

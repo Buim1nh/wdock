@@ -128,7 +128,7 @@ impl Setting {
             Self::WindowsFont => "Apply (admin)",
             Self::WindowsFontRestore => "Restore (admin)",
             Self::TopBars => match config.topbar.monitors {
-                MonitorScope::All => "All monitors",
+                MonitorScope::All | MonitorScope::Follow => "All monitors",
                 MonitorScope::Primary => "Primary only",
             },
             Self::AutoHide => match config.dock.auto_hide {
@@ -179,7 +179,7 @@ impl Setting {
             Self::Font => key("appearance", "font", &format!("\"{}\"", next_font(&config.appearance.font))),
             Self::TopBars => {
                 let next = match config.topbar.monitors {
-                    MonitorScope::All => "primary",
+                    MonitorScope::All | MonitorScope::Follow => "primary",
                     MonitorScope::Primary => "all",
                 };
                 key("topbar", "monitors", &format!("\"{next}\""))
