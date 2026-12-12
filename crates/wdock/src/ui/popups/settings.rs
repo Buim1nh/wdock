@@ -248,6 +248,7 @@ impl Setting {
             Self::DockMonitors => match config.dock.monitors {
                 MonitorScope::All => "All monitors",
                 MonitorScope::Primary => "Primary only",
+                MonitorScope::Follow => "Follows pointer",
             },
             Self::DockWindows => match config.dock.windows {
                 DockWindows::All => "All",
@@ -277,7 +278,7 @@ impl Setting {
             Self::WindowsFont => "Apply (admin)",
             Self::WindowsFontRestore => "Restore (admin)",
             Self::TopBars => match config.topbar.monitors {
-                MonitorScope::All => "All monitors",
+                MonitorScope::All | MonitorScope::Follow => "All monitors",
                 MonitorScope::Primary => "Primary only",
             },
             Self::AutoHide => match config.dock.auto_hide {
@@ -326,7 +327,7 @@ impl Setting {
             Self::Font => key("appearance", "font", &format!("\"{}\"", next_font(&config.appearance.font))),
             Self::TopBars => {
                 let next = match config.topbar.monitors {
-                    MonitorScope::All => "primary",
+                    MonitorScope::All | MonitorScope::Follow => "primary",
                     MonitorScope::Primary => "all",
                 };
                 key("topbar", "monitors", &format!("\"{next}\""))
@@ -372,7 +373,8 @@ impl Setting {
             Self::DateFormat => key("topbar", "date_format", &format!("\"{}\"", next_preset(&DATE_FORMATS, &config.topbar.date_format))),
             Self::DockMonitors => key("dock", "monitors", match config.dock.monitors {
                 MonitorScope::All => "\"primary\"",
-                MonitorScope::Primary => "\"all\"",
+                MonitorScope::Primary => "\"follow\"",
+                MonitorScope::Follow => "\"all\"",
             }),
             Self::DockWindows => key("dock", "windows", match config.dock.windows {
                 DockWindows::All => "\"this-monitor\"",
