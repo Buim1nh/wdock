@@ -236,7 +236,7 @@ Cần thoát wdock trước khi cài đè.
 | Win+Ctrl+Trái / Phải | Sang desktop trước / sau (phím tắt có sẵn của Windows) |
 | Ctrl+Alt+Shift+Q | Thoát wdock, trả lại taskbar của explorer |
 
-Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của `config.toml` (ví dụ `overview = "Ctrl+Alt+Tab"`, hoặc `""` để tắt); lưu file là áp dụng. Nếu phím đã bị app khác chiếm, wdock ghi vào log rồi bỏ qua; mọi thứ vẫn mở được từ top bar và launcher. Overview, clipboard và bookmarks không mở khi đang có app toàn màn hình.
+Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của `config.toml` (ví dụ `overview = "Ctrl+Alt+Tab"`, hoặc `""` để tắt); lưu file là áp dụng. Nếu phím đã bị app khác chiếm, wdock ghi vào log rồi bỏ qua; mọi thứ vẫn mở được từ top bar và launcher. Overview không mở khi đang có app toàn màn hình; launcher, clipboard và bookmarks không mở khi game đang chạy fullscreen độc quyền (mở ra sẽ làm game bị thu nhỏ).
 
 ## Tùy chỉnh
 

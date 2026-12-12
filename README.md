@@ -240,7 +240,7 @@ Quit wdock before installing over a running copy.
 | Win+Ctrl+Left / Right | Previous / next virtual desktop (Windows' own shortcut) |
 | Ctrl+Alt+Shift+Q | Quit wdock and bring explorer's taskbar back |
 
-Change or turn off the first four in the `[shortcuts]` section of `config.toml` (for example `overview = "Ctrl+Alt+Tab"`, or `""` to turn it off); the change applies when the file is saved. If another app already owns a shortcut, wdock logs it and skips it; everything stays reachable from the top bar and the launcher. Overview, clipboard and bookmarks do not open while a full-screen app is in front.
+Change or turn off the first four in the `[shortcuts]` section of `config.toml` (for example `overview = "Ctrl+Alt+Tab"`, or `""` to turn it off); the change applies when the file is saved. If another app already owns a shortcut, wdock logs it and skips it; everything stays reachable from the top bar and the launcher. Overview does not open while a full-screen app is in front; the launcher, clipboard and bookmarks do not open while a game holds exclusive full screen (opening one would minimize it).
 
 ## Settings
 

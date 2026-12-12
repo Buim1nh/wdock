@@ -510,7 +510,7 @@ pub fn is_game_like(hwnd: HWND) -> bool {
 /// geometry check while the display mode switches, for example a game set to
 /// a stretched 4:3 resolution, and showing a topmost window over it then makes
 /// it drop out of full screen and minimize.
-fn exclusive_fullscreen() -> bool {
+pub fn exclusive_fullscreen() -> bool {
     use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
