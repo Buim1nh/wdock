@@ -122,9 +122,11 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
   - **Calculates:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter copies the result.
   - **Converts units and bases:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Length, mass, time, data, volume, speed, area and temperature.
   - **Switches to open windows** whose title or app name matches.
+  - **Finds files and folders** by name in recent items and your Desktop, Downloads, Documents, Pictures, Videos and Music (three folder levels deep). The list is made when the launcher opens and freed when it closes; nothing indexes in the background.
   - **Opens what you type:** a URL (`github.com`, `localhost:3000`) or a path (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
   - **Runs commands** like Win+R: `> ping 1.1.1.1 -t`.
   - Offers a **web search** for anything typed, as the last result. Only your browser goes online; wdock itself makes no network calls.
+  - Ctrl+A selects what you typed, Ctrl+C copies it, Ctrl+V pastes. About 80 Settings pages are searchable by name (Volume mixer, Startup apps, HDR, Printers, Proxy and more).
 - **Overview** of the current Windows desktop's windows. Click a desktop number to switch; drag an overview window to a desktop to move it.
 
 ### Tray icons
