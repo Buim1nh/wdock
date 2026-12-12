@@ -240,17 +240,16 @@ Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của 
 
 ## Tùy chỉnh
 
-Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào các icon trạng thái trên top bar, rồi chọn **Cài đặt wdock**. Panel này chỉnh được:
+Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào các icon trạng thái trên top bar, rồi chọn **wdock settings**. Panel được chia nhóm giống `config.toml` và chỉnh được:
 
-- giao diện, nền (backdrop), top bar trên tất cả màn hình hoặc chỉ màn hình chính
-- font (kèm **Use font in Windows** / **Windows default font**)
-- tự ẩn dock, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
-- Dynamic Island bật/tắt, kiểu (Island hoặc Notch) và độ rộng notch, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab; bật/tắt lịch sử clipboard text trong RAM
+- **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop), font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
+- **Top bar:** tất cả màn hình hoặc chỉ màn hình chính, chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
+- **Dock:** hiện trên màn hình nào, hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
+- **Dynamic Island:** bật/tắt, kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
+- **Shortcuts:** bấm vào một dòng rồi nhấn tổ hợp phím mới (phải có Win, Ctrl hoặc Alt). **Esc** để hủy, **Del** để tắt phím tắt đó. Tổ hợp đã dùng cho phím tắt khác của wdock sẽ bị từ chối. Panel chỉ đọc phím gửi tới chính nó; wdock vẫn không dùng keyboard hook.
 - khởi động cùng Windows (một tác vụ theo người dùng tên `wdock`, cùng tác vụ mà trình cài đặt tạo)
 
-Mỗi thay đổi được lưu vào `config.toml` (giữ nguyên chú thích và các khóa khác) và áp dụng ngay. **Mở file cấu hình** mở file trong trình soạn thảo mặc định, để chỉnh các khóa khác.
-
-Các khóa không có trong panel (ví dụ `[topbar] height`) thì sửa trong file; lưu file là áp dụng ngay.
+Mỗi thay đổi được lưu vào `config.toml` (giữ nguyên chú thích và các khóa khác) và áp dụng ngay. **Open config file**, hoặc dòng **Game mode apps**, mở file trong trình soạn thảo mặc định để chỉnh phần còn lại: các danh sách như `[game_mode]`, `[tray] overflow`, `[dock] pinned`, và giá trị ngày, giờ, màu nhấn tùy ý.
 
 ## Cấu hình
 

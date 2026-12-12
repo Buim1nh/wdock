@@ -691,6 +691,19 @@ fn register_shortcuts(hwnd: HWND, config: &ShortcutsConfig) {
     SHORTCUTS.set(Some(config.clone()));
 }
 
+/// Frees the configurable shortcuts while the settings panel records a new
+/// one, so pressing the current combination reaches the panel.
+pub fn pause_shortcuts() {
+    for id in CONFIGURABLE_HOTKEYS {
+        let _ = unsafe { UnregisterHotKey(Some(main_hwnd()), id) };
+    }
+    SHORTCUTS.set(None);
+}
+
+pub fn resume_shortcuts() {
+    register_shortcuts(main_hwnd(), &config::load().shortcuts);
+}
+
 fn unregister_hotkeys(hwnd: HWND) {
     for id in [HOTKEY_EMERGENCY_EXIT].into_iter().chain(CONFIGURABLE_HOTKEYS) {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
