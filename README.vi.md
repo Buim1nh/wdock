@@ -118,9 +118,11 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
   - **Tính toán:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter để copy kết quả.
   - **Đổi đơn vị và hệ số:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Độ dài, khối lượng, thời gian, dữ liệu, thể tích, tốc độ, diện tích và nhiệt độ.
   - **Chuyển tới cửa sổ đang mở** khớp theo tiêu đề hoặc tên app.
+  - **Tìm file và thư mục** theo tên trong mục gần đây (Recent) và các thư mục Desktop, Downloads, Documents, Pictures, Videos, Music (sâu ba cấp). Danh sách được lập khi mở launcher và giải phóng khi đóng; không có gì chạy nền để lập chỉ mục.
   - **Mở thẳng thứ bạn gõ:** URL (`github.com`, `localhost:3000`) hoặc đường dẫn (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
   - **Chạy lệnh** như Win+R: `> ping 1.1.1.1 -t`.
   - Dòng cuối là **tìm trên web** cho nội dung đã gõ. Chỉ trình duyệt của bạn ra mạng; bản thân wdock không gọi mạng.
+  - Ctrl+A chọn hết chữ đã gõ, Ctrl+C copy, Ctrl+V dán. Tìm được khoảng 80 trang Settings theo tên (Volume mixer, Startup apps, HDR, Printers, Proxy...).
 - **Overview** các cửa sổ của desktop Windows hiện tại. Bấm số desktop để chuyển; kéo cửa sổ trong Overview vào desktop để di chuyển cửa sổ.
 
 ### Icon khay
