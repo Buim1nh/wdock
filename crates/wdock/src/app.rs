@@ -85,6 +85,8 @@ const WM_APP_LYRICS: u32 = WM_APP + 26;
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
 /// config.toml changed on disk (an editor, the setup, or the settings panel).
 const WM_APP_CONFIG_FILE: u32 = WM_APP + 40;
+/// The lookup thread found the name and icon of a newly seen app.
+const WM_APP_LOOKUP: u32 = WM_APP + 41;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
 /// Any message handled slower than this delays clicks on the bars, tray
@@ -134,6 +136,11 @@ fn post_main(msg: u32) {
 /// Repaints every bar and popup after a model change made outside WinEvents.
 pub fn notify_model() {
     post_main(WM_APP_NOTIFY);
+}
+
+/// Called from the lookup thread when an app's name and icon are ready.
+pub fn notify_app_lookup() {
+    post_main(WM_APP_LOOKUP);
 }
 
 /// Repaint island views when externally supplied lyrics or background change.
@@ -826,6 +833,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let total = started.elapsed();
                 log::warn!("{count} window event(s) held the UI thread for {total:?} (explorer check {:?}, window model {:?}, full-screen check {:?}, tray prune {:?}, bars {:?})",
                     laps[0], laps[1] - laps[0], laps[2] - laps[1], laps[3] - laps[2], total - laps[3]);
+            }
+            LRESULT(0)
+        }
+        WM_APP_LOOKUP => {
+            let found = crate::services::app_lookup::take();
+            if !found.is_empty() {
+                with_shell(|shell| {
+                    if shell.model.borrow_mut().apply_lookups(found) {
+                        shell.notify_bars();
+                    }
+                });
             }
             LRESULT(0)
         }

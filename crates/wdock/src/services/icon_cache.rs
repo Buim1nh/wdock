@@ -172,7 +172,7 @@ fn parse(mut data: &[u8]) -> Option<Parsed> {
     Some((u64::from_le_bytes(stamp), name, aumid, exe, launch, pixels))
 }
 
-fn read_pixels(image: &IWICBitmapSource) -> Option<(u32, u32, Vec<u8>)> {
+pub fn read_pixels(image: &IWICBitmapSource) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
         let (mut width, mut height) = (0, 0);
         image.GetSize(&mut width, &mut height).ok()?;
@@ -188,7 +188,7 @@ fn read_pixels(image: &IWICBitmapSource) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
-fn bitmap(wic: &IWICImagingFactory, width: u32, height: u32, pixels: &[u8]) -> Option<IWICBitmapSource> {
+pub fn bitmap(wic: &IWICImagingFactory, width: u32, height: u32, pixels: &[u8]) -> Option<IWICBitmapSource> {
     unsafe {
         wic.CreateBitmapFromMemory(width, height, &GUID_WICPixelFormat32bppPBGRA, width * 4, pixels)
             .ok()?

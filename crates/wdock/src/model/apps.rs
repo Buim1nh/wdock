@@ -137,26 +137,14 @@ pub struct AppInfo {
 
 impl AppInfo {
     pub fn resolve(wic: Option<&IWICImagingFactory>, identity: &Identity, icon_px: u32, first_seen: u64) -> Self {
-        let fallback_name = Path::new(&identity.exe)
-            .file_stem()
-            .map_or_else(|| identity.exe.clone(), |s| s.to_string_lossy().into_owned());
         let Some(wic) = wic else {
-            return Self { name: fallback_name, icon: None, launch: identity.exe.clone(), first_seen };
+            return Self::placeholder(identity, first_seen);
         };
-        // A window of a process we could not query has no path to check an entry against.
-        let cache_key = (!identity.exe.starts_with("hwnd:")).then(|| match &identity.aumid {
-            Some(aumid) => format!("aumid:{aumid}"),
-            None => identity.exe.clone(),
-        });
-        if let Some(key) = &cache_key
-            && let Some(hit) = icon_cache::get(wic, "app", key, icon_px).filter(|e| e.icon.is_some())
-            && hit.exe.as_deref() == Some(identity.exe.as_str())
-        {
-            let launch = hit.launch.unwrap_or_else(|| identity.exe.clone());
-            return Self { name: hit.name, icon: hit.icon, launch, first_seen };
+        if let Some(hit) = Self::cached(wic, identity, icon_px, first_seen) {
+            return hit;
         }
-        let info = Self::resolve_shell(wic, identity, icon_px, first_seen, fallback_name);
-        if let (Some(key), Some(_)) = (&cache_key, &info.icon) {
+        let info = Self::resolve_shell(wic, identity, icon_px, first_seen, fallback_name(identity));
+        if let (Some(key), Some(_)) = (cache_key(identity), &info.icon) {
             let entry = icon_cache::Entry {
                 name: info.name,
                 aumid: identity.aumid.clone(),
@@ -164,11 +152,33 @@ impl AppInfo {
                 launch: Some(info.launch),
                 icon: info.icon,
             };
-            icon_cache::put("app", key, icon_px, &entry);
+            icon_cache::put("app", &key, icon_px, &entry);
             let launch = entry.launch.unwrap_or_default();
             return Self { name: entry.name, icon: entry.icon, launch, first_seen };
         }
         info
+    }
+
+    /// The disk cache only: a file read, cheap enough for the UI thread.
+    pub fn cached(wic: &IWICImagingFactory, identity: &Identity, icon_px: u32, first_seen: u64) -> Option<Self> {
+        let key = cache_key(identity)?;
+        let hit = icon_cache::get(wic, "app", &key, icon_px).filter(|e| e.icon.is_some())?;
+        if hit.exe.as_deref() != Some(identity.exe.as_str()) {
+            return None;
+        }
+        let launch = hit.launch.unwrap_or_else(|| identity.exe.clone());
+        Some(Self { name: hit.name, icon: hit.icon, launch, first_seen })
+    }
+
+    /// The file name and no icon, until a lookup answers.
+    pub fn placeholder(identity: &Identity, first_seen: u64) -> Self {
+        Self { name: fallback_name(identity), icon: None, launch: identity.exe.clone(), first_seen }
+    }
+
+    /// Whether the shell can be asked about it at all: a window of a process
+    /// we could not query has no path to look up or check an entry against.
+    pub fn can_look_up(identity: &Identity) -> bool {
+        cache_key(identity).is_some()
     }
 
     fn resolve_shell(wic: &IWICImagingFactory, identity: &Identity, icon_px: u32, first_seen: u64, fallback_name: String) -> Self {
@@ -182,6 +192,19 @@ impl AppInfo {
         let name = wininfo::file_description(&identity.exe).unwrap_or(fallback_name);
         Self { name, icon, launch: identity.exe.clone(), first_seen }
     }
+}
+
+fn fallback_name(identity: &Identity) -> String {
+    Path::new(&identity.exe)
+        .file_stem()
+        .map_or_else(|| identity.exe.clone(), |s| s.to_string_lossy().into_owned())
+}
+
+fn cache_key(identity: &Identity) -> Option<String> {
+    (!identity.exe.starts_with("hwnd:")).then(|| match &identity.aumid {
+        Some(aumid) => format!("aumid:{aumid}"),
+        None => identity.exe.clone(),
+    })
 }
 
 fn item_string(item: &IShellItem2, key: &PROPERTYKEY) -> Option<String> {
