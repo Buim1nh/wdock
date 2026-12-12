@@ -242,7 +242,7 @@ Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của 
 
 Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào các icon trạng thái trên top bar, rồi chọn **wdock settings**. Panel được chia nhóm giống `config.toml` và chỉnh được:
 
-- **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop), font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
+- **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop) và độ đục của nền, font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
 - **Top bar:** tất cả màn hình hoặc chỉ màn hình chính, chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
 - **Dock:** hiện trên màn hình nào, hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
 - **Dynamic Island:** bật/tắt, kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
@@ -260,7 +260,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 
 | Mục | Thiết lập chính |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài; `accent` = `"system"` (màu accent của Windows), `"blue"` hoặc `"#RRGGBB"` |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài; `accent` = `"system"` (màu accent của Windows), `"blue"` hoặc `"#RRGGBB"`; `opacity` tùy chọn (20–100): mức nền che phần phía sau |
 | `[performance]` | `renderer` = `"software"` (WARP, khoảng 10 MB, không đánh thức GPU rời) hoặc `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` hoặc `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |

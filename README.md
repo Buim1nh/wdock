@@ -246,7 +246,7 @@ Change or turn off the first four in the `[shortcuts]` section of `config.toml` 
 
 Changing options does not need the setup again. Click the status icons in the top bar, then **wdock settings**. The panel is grouped like `config.toml` and changes:
 
-- **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
+- **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop and its opacity, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
 - **Top bar:** all monitors or only the primary one, height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
 - **Dock:** which monitors, which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
 - **Dynamic Island:** on/off, style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
@@ -264,7 +264,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 
 | Section | Main settings |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"` |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"`; optional `opacity` (20–100) for how much the backdrop covers what is behind |
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` or `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
