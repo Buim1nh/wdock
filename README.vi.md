@@ -248,9 +248,9 @@ Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của 
 Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào các icon trạng thái trên top bar, rồi chọn **wdock settings**. Panel được chia nhóm giống `config.toml` và chỉnh được:
 
 - **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop) và độ đục của nền, font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
-- **Top bar:** tất cả màn hình hoặc chỉ màn hình chính, chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
-- **Dock:** hiện trên màn hình nào, hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
-- **Dynamic Island:** bật/tắt, kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
+- **Top bar:** hiện trên màn hình nào (tất cả, màn hình chính, các màn hình còn lại, hoặc chọn theo số khi có nhiều màn hình), chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
+- **Dock:** hiện trên màn hình nào (các lựa chọn như top bar, thêm một dock đi theo chuột), hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
+- **Dynamic Island:** bật/tắt, hiện trên màn hình nào (mặc định giống top bar), kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
 - **Shortcuts:** bấm vào một dòng rồi nhấn tổ hợp phím mới (phải có Win, Ctrl hoặc Alt). **Esc** để hủy, **Del** để tắt phím tắt đó. Tổ hợp đã dùng cho phím tắt khác của wdock sẽ bị từ chối. Panel chỉ đọc phím gửi tới chính nó; wdock vẫn không dùng keyboard hook.
 - khởi động cùng Windows (một tác vụ theo người dùng tên `wdock`, cùng tác vụ mà trình cài đặt tạo)
 
@@ -267,10 +267,10 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 |---|---|
 | `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài; `accent` = `"system"` (màu accent của Windows), `"blue"` hoặc `"#RRGGBB"`; `opacity` tùy chọn (20–100): mức nền che phần phía sau |
 | `[performance]` | `renderer` = `"software"` (WARP, khoảng 10 MB, không đánh thức GPU rời) hoặc `"gpu"` |
-| `[topbar]` | `height` (30), `monitors` (`"all"` hoặc `"primary"`), `date_format`, `time_format` |
+| `[topbar]` | `height` (30), `monitors` (`"all"`, `"primary"`, `"secondary"` cho mọi màn hình phụ, hoặc số thứ tự như `"2"`, đếm từ trái sang phải), `date_format`, `time_format` |
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
-| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors` (`"primary"`, `"all"`, hoặc `"follow"`: một dock duy nhất, chuyển sang màn hình nơi chuột chạm cạnh dưới), `windows`, `auto_hide`, `pinned` |
-| `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer` |
+| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors` (giống top bar, hoặc `"follow"`: một dock duy nhất, chuyển sang màn hình nơi chuột chạm cạnh dưới), `windows`, `auto_hide`, `pinned` |
+| `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer`, `monitors` tùy chọn (giống top bar; bỏ trống thì theo top bar) |
 | `[game_mode]` | `always`, `never`: tên file chạy (`"cs2.exe"`) luôn bật hoặc không bao giờ bật game mode |
 | `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` để tắt |
 

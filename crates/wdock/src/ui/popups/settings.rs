@@ -55,6 +55,7 @@ enum Setting {
     DockSize,
     DockHoverSize,
     Island,
+    IslandMonitors,
     IslandStyle,
     NotchWidth,
     Notices,
@@ -131,6 +132,7 @@ const ROWS: &[Row] = &[
     Item(Setting::DockHoverSize, "Hover size"),
     Header("Dynamic Island"),
     Item(Setting::Island, "Dynamic Island"),
+    Item(Setting::IslandMonitors, "Island on"),
     Item(Setting::IslandStyle, "Island style"),
     Item(Setting::NotchWidth, "Notch width"),
     Item(Setting::Notices, "Status notices"),
@@ -245,10 +247,10 @@ impl Setting {
             },
             Self::TimeFormat => preset_label(&TIME_FORMATS, &config.topbar.time_format),
             Self::DateFormat => preset_label(&DATE_FORMATS, &config.topbar.date_format),
-            Self::DockMonitors => match config.dock.monitors {
-                MonitorScope::All => "All monitors",
-                MonitorScope::Primary => "Primary only",
-                MonitorScope::Follow => "Follows pointer",
+            Self::DockMonitors => return scope_label(config.dock.monitors),
+            Self::IslandMonitors => return match config.island.monitors {
+                None => "Like top bar".to_owned(),
+                Some(scope) => scope_label(scope),
             },
             Self::DockWindows => match config.dock.windows {
                 DockWindows::All => "All",
@@ -277,10 +279,10 @@ impl Setting {
             },
             Self::WindowsFont => "Apply (admin)",
             Self::WindowsFontRestore => "Restore (admin)",
-            Self::TopBars => match config.topbar.monitors {
-                MonitorScope::All | MonitorScope::Follow => "All monitors",
-                MonitorScope::Primary => "Primary only",
-            },
+            Self::TopBars => return scope_label(match config.topbar.monitors {
+                MonitorScope::Follow => MonitorScope::All,
+                scope => scope,
+            }),
             Self::AutoHide => match config.dock.auto_hide {
                 AutoHide::Smart => "Smart",
                 AutoHide::On => "Hidden",
@@ -325,13 +327,7 @@ impl Setting {
                 key("appearance", "backdrop", &format!("\"{next}\""))
             }
             Self::Font => key("appearance", "font", &format!("\"{}\"", next_font(&config.appearance.font))),
-            Self::TopBars => {
-                let next = match config.topbar.monitors {
-                    MonitorScope::All | MonitorScope::Follow => "primary",
-                    MonitorScope::Primary => "all",
-                };
-                key("topbar", "monitors", &format!("\"{next}\""))
-            }
+            Self::TopBars => key("topbar", "monitors", &config.topbar.monitors.next(monitor_count(), false).as_toml()),
             Self::AutoHide => {
                 let next = match config.dock.auto_hide {
                     AutoHide::Smart => "on",
@@ -371,11 +367,15 @@ impl Setting {
             }),
             Self::TimeFormat => key("topbar", "time_format", &format!("\"{}\"", next_preset(&TIME_FORMATS, &config.topbar.time_format))),
             Self::DateFormat => key("topbar", "date_format", &format!("\"{}\"", next_preset(&DATE_FORMATS, &config.topbar.date_format))),
-            Self::DockMonitors => key("dock", "monitors", match config.dock.monitors {
-                MonitorScope::All => "\"primary\"",
-                MonitorScope::Primary => "\"follow\"",
-                MonitorScope::Follow => "\"all\"",
-            }),
+            Self::DockMonitors => key("dock", "monitors", &config.dock.monitors.next(monitor_count(), true).as_toml()),
+            // "Like top bar" sits before All in the cycle and removes the key.
+            Self::IslandMonitors => match config.island.monitors {
+                None => key("island", "monitors", &MonitorScope::All.as_toml()),
+                Some(scope) => match scope.next(monitor_count(), false) {
+                    MonitorScope::All => Change::Clear("island", "monitors"),
+                    next => key("island", "monitors", &next.as_toml()),
+                },
+            },
             Self::DockWindows => key("dock", "windows", match config.dock.windows {
                 DockWindows::All => "\"this-monitor\"",
                 DockWindows::ThisMonitor => "\"all\"",
@@ -419,6 +419,20 @@ fn validate_shortcut(config: &Config, hotkey: Hotkey, text: &str) -> Result<(), 
     let taken = Hotkey::ALL.iter().filter(|other| **other != hotkey)
         .any(|other| shortcuts::parse(other.current(config)).ok().flatten() == Some(wanted));
     if taken { Err(format!("{text} is in use")) } else { Ok(()) }
+}
+
+fn scope_label(scope: MonitorScope) -> String {
+    match scope {
+        MonitorScope::All => "All monitors".into(),
+        MonitorScope::Primary => "Primary only".into(),
+        MonitorScope::Secondary => "Other monitors".into(),
+        MonitorScope::Number(n) => format!("Monitor {n}"),
+        MonitorScope::Follow => "Follows pointer".into(),
+    }
+}
+
+fn monitor_count() -> u32 {
+    crate::platform::monitors::enumerate().len().max(1) as u32
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -861,6 +875,17 @@ mod tests {
             Change::Key("topbar", "time_format", ref v) if v == "\"h:mm tt\""));
         assert!(matches!(Setting::DockWindows.change(&config, false, 1),
             Change::Key("dock", "windows", ref v) if v == "\"this-monitor\""));
+    }
+
+    #[test]
+    fn island_monitors_cycle_through_like_top_bar() {
+        let mut config = Config::default();
+        assert_eq!(Setting::IslandMonitors.value(&config, false), "Like top bar");
+        assert!(matches!(Setting::IslandMonitors.change(&config, false, 1),
+            Change::Key("island", "monitors", ref v) if v == "\"all\""));
+        config.island.monitors = Some(MonitorScope::Number(2));
+        assert_eq!(Setting::IslandMonitors.value(&config, false), "Monitor 2");
+        assert_eq!(scope_label(MonitorScope::Secondary), "Other monitors");
     }
 
     #[test]

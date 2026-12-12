@@ -252,9 +252,9 @@ Change or turn off the first four in the `[shortcuts]` section of `config.toml` 
 Changing options does not need the setup again. Click the status icons in the top bar, then **wdock settings**. The panel is grouped like `config.toml` and changes:
 
 - **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop and its opacity, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
-- **Top bar:** all monitors or only the primary one, height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
-- **Dock:** which monitors, which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
-- **Dynamic Island:** on/off, style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
+- **Top bar:** which monitors (all, primary, the others, or one by number on a multi-monitor PC), height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
+- **Dock:** which monitors (the same choices, plus one dock that follows the pointer), which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
+- **Dynamic Island:** on/off, which monitors (like the top bar by default), style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
 - **Shortcuts:** click a row, then press the new combination (it needs Win, Ctrl or Alt). **Esc** cancels and **Del** turns the shortcut off. A combination already used by another wdock shortcut is refused. Only keys sent to the open panel are read; there is still no keyboard hook.
 - start at sign-in (a per-user scheduled task named `wdock`, the same one the setup creates)
 
@@ -271,10 +271,10 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 |---|---|
 | `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"`; optional `opacity` (20–100) for how much the backdrop covers what is behind |
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
-| `[topbar]` | `height` (30), `monitors` (`"all"` or `"primary"`), `date_format`, `time_format` |
+| `[topbar]` | `height` (30), `monitors` (`"all"`, `"primary"`, `"secondary"` for every other monitor, or a number such as `"2"`, counted left to right), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
-| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors` (`"primary"`, `"all"`, or `"follow"`: one dock that moves to the monitor where the pointer reaches the bottom edge), `windows`, `auto_hide`, `pinned` |
-| `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true) |
+| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors` (like the top bar's, or `"follow"`: one dock that moves to the monitor where the pointer reaches the bottom edge), `windows`, `auto_hide`, `pinned` |
+| `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true), optional `monitors` (like the top bar's; left out, it follows the top bar) |
 | `[game_mode]` | `always`, `never`: executable names (`"cs2.exe"`) that always or never use game mode |
 | `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` turns one off |
 
