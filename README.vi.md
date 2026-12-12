@@ -119,9 +119,11 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
   - **Tính toán:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter để copy kết quả.
   - **Đổi đơn vị và hệ số:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Độ dài, khối lượng, thời gian, dữ liệu, thể tích, tốc độ, diện tích và nhiệt độ.
   - **Chuyển tới cửa sổ đang mở** khớp theo tiêu đề hoặc tên app.
+  - **Tìm file và thư mục** theo tên trong mục gần đây (Recent) và các thư mục Desktop, Downloads, Documents, Pictures, Videos, Music (sâu ba cấp). Danh sách được lập khi mở launcher và giải phóng khi đóng; không có gì chạy nền để lập chỉ mục.
   - **Mở thẳng thứ bạn gõ:** URL (`github.com`, `localhost:3000`) hoặc đường dẫn (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
   - **Chạy lệnh** như Win+R: `> ping 1.1.1.1 -t`.
   - Dòng cuối là **tìm trên web** cho nội dung đã gõ. Chỉ trình duyệt của bạn ra mạng; bản thân wdock không gọi mạng.
+  - Ctrl+A chọn hết chữ đã gõ, Ctrl+C copy, Ctrl+V dán. Tìm được khoảng 80 trang Settings theo tên (Volume mixer, Startup apps, HDR, Printers, Proxy...).
 - **Overview** các cửa sổ của desktop Windows hiện tại. Bấm số desktop để chuyển; kéo cửa sổ trong Overview vào desktop để di chuyển cửa sổ.
 
 ### Icon khay
@@ -186,6 +188,8 @@ Chạy lại bộ cài sẽ cập nhật wdock và hiện các thiết lập hi�
 
 Để gỡ wdock, vào **Settings > Apps > wdock > Uninstall**, hoặc chạy `%LOCALAPPDATA%\Programs\wdock\uninstall.exe --uninstall`. agent-usage-bar có mục riêng trong Settings > Apps.
 
+**Cập nhật:** khi mở cửa sổ cài đặt, bộ cài hỏi GitHub bản phát hành mới nhất. Nếu bản đó mới hơn bản nằm trong bộ cài, nút **Get wdock x.y.z (newer)** sẽ tải bộ cài mới, kiểm tra với `SHA256SUMS.txt` của bản phát hành rồi chạy nó. Không có mạng thì không hiện gì. Đây là lần gọi mạng duy nhất của bộ cài; bản thân wdock vẫn không gọi mạng, và chạy im lặng `/S` thì không kiểm tra.
+
 Để cài im lặng, chạy `wdock-setup-<version>.exe /S`, có thể thêm `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. Nếu cài im lặng bị lỗi, lý do được ghi vào `%TEMP%\wdock-setup.log`. Trình gỡ cũng nhận cờ `/S`.
 
 Bản phát hành còn có file zip dạng portable gồm `wdock.exe` và các script cài đặt.
@@ -237,21 +241,20 @@ Cần thoát wdock trước khi cài đè.
 | Win+Ctrl+Trái / Phải | Sang desktop trước / sau (phím tắt có sẵn của Windows) |
 | Ctrl+Alt+Shift+Q | Thoát wdock, trả lại taskbar của explorer |
 
-Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của `config.toml` (ví dụ `overview = "Ctrl+Alt+Tab"`, hoặc `""` để tắt); lưu file là áp dụng. Nếu phím đã bị app khác chiếm, wdock ghi vào log rồi bỏ qua; mọi thứ vẫn mở được từ top bar và launcher. Overview, clipboard và bookmarks không mở khi đang có app toàn màn hình.
+Bốn phím đầu đổi hoặc tắt được trong mục `[shortcuts]` của `config.toml` (ví dụ `overview = "Ctrl+Alt+Tab"`, hoặc `""` để tắt); lưu file là áp dụng. Nếu phím đã bị app khác chiếm, wdock ghi vào log rồi bỏ qua; mọi thứ vẫn mở được từ top bar và launcher. Overview không mở khi đang có app toàn màn hình; launcher, clipboard và bookmarks không mở khi game đang chạy fullscreen độc quyền (mở ra sẽ làm game bị thu nhỏ).
 
 ## Tùy chỉnh
 
-Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào các icon trạng thái trên top bar, rồi chọn **Cài đặt wdock**. Panel này chỉnh được:
+Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào các icon trạng thái trên top bar, rồi chọn **wdock settings**. Panel được chia nhóm giống `config.toml` và chỉnh được:
 
-- giao diện, nền (backdrop), top bar trên tất cả màn hình hoặc chỉ màn hình chính
-- font (kèm **Use font in Windows** / **Windows default font**)
-- tự ẩn dock, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
-- Dynamic Island bật/tắt, kiểu (Island hoặc Notch) và độ rộng notch, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab; bật/tắt lịch sử clipboard text trong RAM
+- **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop) và độ đục của nền, font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
+- **Top bar:** tất cả màn hình hoặc chỉ màn hình chính, chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
+- **Dock:** hiện trên màn hình nào, hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
+- **Dynamic Island:** bật/tắt, kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
+- **Shortcuts:** bấm vào một dòng rồi nhấn tổ hợp phím mới (phải có Win, Ctrl hoặc Alt). **Esc** để hủy, **Del** để tắt phím tắt đó. Tổ hợp đã dùng cho phím tắt khác của wdock sẽ bị từ chối. Panel chỉ đọc phím gửi tới chính nó; wdock vẫn không dùng keyboard hook.
 - khởi động cùng Windows (một tác vụ theo người dùng tên `wdock`, cùng tác vụ mà trình cài đặt tạo)
 
-Mỗi thay đổi được lưu vào `config.toml` (giữ nguyên chú thích và các khóa khác) và áp dụng ngay. **Mở file cấu hình** mở file trong trình soạn thảo mặc định, để chỉnh các khóa khác.
-
-Các khóa không có trong panel (ví dụ `[topbar] height`) thì sửa trong file; lưu file là áp dụng ngay.
+Mỗi thay đổi được lưu vào `config.toml` (giữ nguyên chú thích và các khóa khác) và áp dụng ngay. **Open config file**, hoặc dòng **Game mode apps**, mở file trong trình soạn thảo mặc định để chỉnh phần còn lại: các danh sách như `[game_mode]`, `[tray] overflow`, `[dock] pinned`, và giá trị ngày, giờ, màu nhấn tùy ý.
 
 ## Cấu hình
 
@@ -262,7 +265,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 
 | Mục | Thiết lập chính |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài; `accent` = `"system"` (màu accent của Windows), `"blue"` hoặc `"#RRGGBB"` |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` hoặc `"light"`; `backdrop` = `"acrylic"` hoặc `"solid"`; `font` = `"auto"` (SF Pro nếu đã cài, không thì Segoe UI Variable) hoặc tên bất kỳ font đã cài; `accent` = `"system"` (màu accent của Windows), `"blue"` hoặc `"#RRGGBB"`; `opacity` tùy chọn (20–100): mức nền che phần phía sau |
 | `[performance]` | `renderer` = `"software"` (WARP, khoảng 10 MB, không đánh thức GPU rời) hoặc `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` hoặc `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |

@@ -27,6 +27,8 @@ pub enum Target {
     Run(String, String),
     /// Web search URL for the query.
     Web(String),
+    /// A file or folder (whether it is a folder) from the user's folders or recent items.
+    File(String, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,13 +47,13 @@ impl Candidate {
             Target::App(t) | Target::Setting(t) => t.to_lowercase(),
             Target::Session(action) => format!("session:{action:?}"),
             Target::Tool(tool) => format!("tool:{tool:?}"),
-            Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) => String::new(),
+            Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) => String::new(),
         }
     }
 
     /// Typed or live results that are not ranked by usage.
     pub fn is_transient(&self) -> bool {
-        matches!(self.target, Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_))
+        matches!(self.target, Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..))
     }
 }
 
@@ -84,6 +86,54 @@ const SETTINGS: &[(&str, &str)] = &[
     ("Graphics settings", "ms-settings:display-advancedgraphics"),
     ("Multiple displays", "ms-settings:display"),
     ("About this PC", "ms-settings:about"),
+    ("Scale and layout", "ms-settings:display"),
+    ("HDR settings", "ms-settings:display-hdr"),
+    ("Microphone and input", "ms-settings:sound"),
+    ("Volume mixer", "ms-settings:apps-volume"),
+    ("Sound devices", "ms-settings:sound-devices"),
+    ("Printers & scanners", "ms-settings:printers"),
+    ("Camera settings", "ms-settings:camera"),
+    ("Touchpad", "ms-settings:devices-touchpad"),
+    ("Pen and Windows Ink", "ms-settings:pen"),
+    ("AutoPlay", "ms-settings:autoplay"),
+    ("USB settings", "ms-settings:usb"),
+    ("Mobile hotspot", "ms-settings:network-mobilehotspot"),
+    ("Airplane mode", "ms-settings:network-airplanemode"),
+    ("Ethernet settings", "ms-settings:network-ethernet"),
+    ("Proxy settings", "ms-settings:network-proxy"),
+    ("Data usage", "ms-settings:datausage"),
+    ("Lock screen", "ms-settings:lockscreen"),
+    ("Themes", "ms-settings:themes"),
+    ("Fonts", "ms-settings:fonts"),
+    ("Start menu settings", "ms-settings:personalization-start"),
+    ("Taskbar settings", "ms-settings:taskbar"),
+    ("Optional features", "ms-settings:optionalfeatures"),
+    ("Apps for websites", "ms-settings:appsforwebsites"),
+    ("Sign-in options", "ms-settings:signinoptions"),
+    ("Email & accounts", "ms-settings:emailandaccounts"),
+    ("Windows Backup", "ms-settings:backup"),
+    ("Time zone", "ms-settings:dateandtime"),
+    ("Clipboard settings", "ms-settings:clipboard"),
+    ("Focus", "ms-settings:quiethours"),
+    ("Multitasking and snap", "ms-settings:multitasking"),
+    ("Nearby sharing", "ms-settings:crossdevice"),
+    ("Recovery", "ms-settings:recovery"),
+    ("Activation", "ms-settings:activation"),
+    ("Troubleshoot", "ms-settings:troubleshoot"),
+    ("For developers", "ms-settings:developers"),
+    ("Accessibility", "ms-settings:easeofaccess"),
+    ("Text size", "ms-settings:easeofaccess-display"),
+    ("Mouse pointer and touch", "ms-settings:easeofaccess-mousepointer"),
+    ("Narrator", "ms-settings:easeofaccess-narrator"),
+    ("Magnifier", "ms-settings:easeofaccess-magnifier"),
+    ("Captions", "ms-settings:easeofaccess-closedcaptioning"),
+    ("Location privacy", "ms-settings:privacy-location"),
+    ("Camera privacy", "ms-settings:privacy-webcam"),
+    ("Microphone privacy", "ms-settings:privacy-microphone"),
+    ("Windows Security", "windowsdefender:"),
+    ("Game Bar", "ms-settings:gaming-gamebar"),
+    ("Captures", "ms-settings:gaming-gamedvr"),
+    ("Delivery Optimization", "ms-settings:delivery-optimization"),
 ];
 
 const COMMANDS: &[(&str, SessionAction)] = &[
@@ -168,7 +218,7 @@ pub fn search<'a>(query: &str, items: &'a [Candidate], usage: &HashMap<String, u
                 Target::App(_) => base,
                 Target::Setting(_) => base - 60,
                 Target::Tool(_) | Target::Window(_) => base,
-                Target::Calc(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) => base,
+                Target::Calc(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) => base,
                 // Never surface "Shut down" for a stray subsequence match.
                 Target::Session(action) if action.needs_confirmation() && base < 600 => return None,
                 Target::Session(_) => base - 40,

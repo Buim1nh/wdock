@@ -3,9 +3,11 @@
 //! `WM_APP_STATUS` (or Windows sends WM_POWERBROADCAST) and the main window
 //! refreshes the snapshot here; views read `status()` when they repaint.
 
+pub mod app_lookup;
 pub mod apps_index;
 pub mod audio;
 pub mod bluetooth;
+pub mod file_index;
 pub mod brightness;
 pub mod icon_cache;
 pub mod icons;
