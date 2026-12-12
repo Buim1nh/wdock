@@ -85,6 +85,9 @@ const WM_APP_LYRICS: u32 = WM_APP + 26;
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
 /// config.toml changed on disk (an editor, the setup, or the settings panel).
 const WM_APP_CONFIG_FILE: u32 = WM_APP + 40;
+/// The pointer reached the bottom edge of another monitor (dock follow mode);
+/// lParam is that monitor.
+const WM_APP_DOCK_FOLLOW: u32 = WM_APP + 42;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
 /// Any message handled slower than this delays clicks on the bars, tray
@@ -215,6 +218,12 @@ struct Shell {
     game_process: u32,
     /// The leave-game delay ran out; the next check may show the bars.
     leave_confirmed: bool,
+    /// `dock.monitors = "follow"`: the monitor the dock is on now.
+    dock_monitor: Option<HMONITOR>,
+    /// The dock's windows (also in `bars`), to move them alone.
+    dock_windows: Vec<HWND>,
+    /// Edge strips on the other monitors that call the dock over.
+    dock_triggers: Vec<(HWND, HMONITOR)>,
 }
 
 thread_local! {
@@ -278,6 +287,7 @@ impl Shell {
             }));
         }
         log::info!("rebuilding bars for {} monitor(s), dark={}", monitors.len(), theme.dark);
+        self.dock_monitor = (self.config.dock.monitors == MonitorScope::Follow).then(|| follow_target(self.dock_monitor, &monitors));
         let foreground = unsafe { GetForegroundWindow() };
         let held = wininfo::is_fullscreen_app(foreground).then(|| wininfo::monitor(foreground));
         if held.is_some() {
@@ -305,18 +315,12 @@ impl Shell {
                     Err(err) => log::error!("failed to create island: {err}"),
                 }
             }
-            if in_scope(self.config.dock.monitors, monitor) {
-                match dock::create(&gfx, &theme, &self.config.dock, self.model.clone(), monitor) {
-                    Ok(windows) => {
-                        // A dock that never hides keeps maximized windows above it.
-                        if let (Some(&overlay), AutoHide::Off) = (windows.first(), self.config.dock.auto_hide) {
-                            let height = (dock::reserved_height(&self.config.dock) * monitor.scale).round() as i32;
-                            appbar::register(overlay, Edge::Bottom, RECT { top: m.bottom - height, ..m });
-                        }
-                        self.bars.extend(windows.into_iter().map(|hwnd| (hwnd, monitor.handle)));
-                    }
-                    Err(err) => log::error!("failed to create dock: {err}"),
-                }
+            let dock_here = match self.config.dock.monitors {
+                MonitorScope::Follow => self.dock_monitor == Some(monitor.handle),
+                scope => in_scope(scope, monitor),
+            };
+            if dock_here {
+                self.create_dock(&gfx, &theme, monitor);
             }
         }
         bar::hold_hidden(None);
@@ -324,6 +328,7 @@ impl Shell {
         // the ones under a game so their views stop drawing.
         self.fullscreen = None;
         self.update_fullscreen();
+        self.create_dock_triggers(&monitors);
         check_appbars_later();
     }
 
@@ -367,6 +372,7 @@ impl Shell {
             }
         }
         self.fullscreen = monitor;
+        self.sync_dock_triggers();
         popup::set_game_mode(monitor.is_some());
         if monitor.is_none() {
             if std::mem::take(&mut self.deferred_rebuild) {
@@ -430,8 +436,72 @@ impl Shell {
         bar::create(gfx.clone(), theme.clone(), spec, Box::new(view))
     }
 
+    fn create_dock(&mut self, gfx: &Rc<Gfx>, theme: &Rc<Theme>, monitor: &Monitor) {
+        let m = monitor.rect;
+        match dock::create(gfx, theme, &self.config.dock, self.model.clone(), monitor) {
+            Ok(windows) => {
+                // A dock that never hides keeps maximized windows above it.
+                if let (Some(&overlay), AutoHide::Off) = (windows.first(), self.config.dock.auto_hide) {
+                    let height = (dock::reserved_height(&self.config.dock) * monitor.scale).round() as i32;
+                    appbar::register(overlay, Edge::Bottom, RECT { top: m.bottom - height, ..m });
+                }
+                self.dock_windows.extend(&windows);
+                self.bars.extend(windows.into_iter().map(|hwnd| (hwnd, monitor.handle)));
+            }
+            Err(err) => log::error!("failed to create dock: {err}"),
+        }
+    }
+
+    /// Follow mode: a strip along the bottom edge of every monitor but the
+    /// dock's. Reaching one moves the dock there.
+    fn create_dock_triggers(&mut self, monitors: &[Monitor]) {
+        for (hwnd, _) in self.dock_triggers.drain(..) {
+            let _ = unsafe { DestroyWindow(hwnd) };
+        }
+        let Some(current) = self.dock_monitor else { return };
+        for monitor in monitors.iter().filter(|m| m.handle != current) {
+            match dock::create_trigger(monitor, main_hwnd(), WM_APP_DOCK_FOLLOW) {
+                Ok(hwnd) => self.dock_triggers.push((hwnd, monitor.handle)),
+                Err(err) => log::error!("failed to create a dock trigger: {err}"),
+            }
+        }
+        self.sync_dock_triggers();
+    }
+
+    /// Triggers are topmost: none over a full-screen app, a game least of all.
+    fn sync_dock_triggers(&self) {
+        for &(hwnd, on) in &self.dock_triggers {
+            dock::show_trigger(hwnd, Some(on) != self.fullscreen);
+        }
+    }
+
+    /// Moves the dock alone to `target`, leaving the other bars as they are.
+    fn move_dock(&mut self, target: HMONITOR) {
+        if self.dock_monitor.is_none() || self.dock_monitor == Some(target) || self.fullscreen.is_some() {
+            return;
+        }
+        let monitors = monitors::enumerate();
+        let (Some(monitor), Some(gfx)) = (monitors.iter().find(|m| m.handle == target), self.gfx.clone()) else {
+            return;
+        };
+        log::info!("dock follows the pointer to the monitor at {},{}", monitor.rect.left, monitor.rect.top);
+        for hwnd in std::mem::take(&mut self.dock_windows) {
+            appbar::unregister(hwnd);
+            self.bars.retain(|&(bar, _)| bar != hwnd);
+            let _ = unsafe { DestroyWindow(hwnd) };
+        }
+        self.dock_monitor = Some(target);
+        let theme = Rc::new(Theme::resolve(&self.config.appearance));
+        self.create_dock(&gfx, &theme, monitor);
+        self.create_dock_triggers(&monitors);
+    }
+
     fn destroy_bars(&mut self) {
         self.topbar_strips.clear();
+        self.dock_windows.clear();
+        for (hwnd, _) in self.dock_triggers.drain(..) {
+            let _ = unsafe { DestroyWindow(hwnd) };
+        }
         for (hwnd, _) in self.bars.drain(..) {
             appbar::unregister(hwnd);
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -528,7 +598,25 @@ impl Shell {
 }
 
 fn in_scope(scope: MonitorScope, monitor: &Monitor) -> bool {
-    scope == MonitorScope::All || monitor.primary
+    scope != MonitorScope::Primary || monitor.primary
+}
+
+/// Where a following dock goes after a rebuild: where it was, else the
+/// monitor under the pointer, else the primary one.
+fn follow_target(current: Option<HMONITOR>, monitors: &[Monitor]) -> HMONITOR {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let known = |m: HMONITOR| monitors.iter().any(|x| x.handle == m);
+    if let Some(current) = current.filter(|&m| known(m)) {
+        return current;
+    }
+    let mut point = windows::Win32::Foundation::POINT::default();
+    let _ = unsafe { GetCursorPos(&mut point) };
+    let under = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTOPRIMARY) };
+    if known(under) {
+        return under;
+    }
+    monitors.iter().find(|m| m.primary).or(monitors.first()).map_or(under, |m| m.handle)
 }
 
 /// Keeps explorer's taskbar out of sight; it re-shows itself now and then.
@@ -604,7 +692,7 @@ pub fn run(mode: Mode) -> Result<()> {
 
     SHELL.with_borrow_mut(|shell| {
         shell
-            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false })
+            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
             .rebuild();
     });
     // Register appbars while Explorer's real Shell_TrayWnd is still the
@@ -827,6 +915,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 log::warn!("{count} window event(s) held the UI thread for {total:?} (explorer check {:?}, window model {:?}, full-screen check {:?}, tray prune {:?}, bars {:?})",
                     laps[0], laps[1] - laps[0], laps[2] - laps[1], laps[3] - laps[2], total - laps[3]);
             }
+            LRESULT(0)
+        }
+        WM_APP_DOCK_FOLLOW => {
+            let target = HMONITOR(lparam.0 as *mut _);
+            with_shell(|shell| shell.move_dock(target));
             LRESULT(0)
         }
         WM_APP_TRAY => {

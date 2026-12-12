@@ -126,6 +126,9 @@ pub enum Renderer {
 pub enum MonitorScope {
     All,
     Primary,
+    /// Docks only: one dock, on the monitor where the pointer last reached
+    /// the bottom edge. Top bars treat it as `All`.
+    Follow,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -376,6 +379,12 @@ mod tests {
     fn template_matches_defaults() {
         let template: Config = toml::from_str(DEFAULT_CONFIG).unwrap();
         assert_eq!(template, Config::default());
+    }
+
+    #[test]
+    fn dock_can_follow_the_pointer() {
+        let config: Config = toml::from_str("[dock]\nmonitors = \"follow\"\n").unwrap();
+        assert_eq!(config.dock.monitors, MonitorScope::Follow);
     }
 
     #[test]

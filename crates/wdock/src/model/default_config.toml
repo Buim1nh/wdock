@@ -36,6 +36,8 @@ overflow = []
 [dock]
 # Icon sizes are device-independent pixels and scale with monitor DPI.
 icon_size = 32
+# Docks on "all" monitors, the "primary" one, or one dock that "follow"s the
+# pointer: push it against the bottom edge of another monitor to bring the dock there.
 monitors = "primary"
 # Which windows a dock shows: "all" or only those on its own monitor ("this-monitor").
 windows = "all"
