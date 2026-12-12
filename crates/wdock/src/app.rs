@@ -871,7 +871,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_POWERBROADCAST => {
             if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC {
-                services::refresh_displays();
+                // DDC/CI probing talks to the monitors; a game resumed in
+                // full screen may be switching their mode. Probe once it leaves.
+                with_shell(|shell| {
+                    if shell.fullscreen.is_some() || wininfo::is_fullscreen_app(unsafe { GetForegroundWindow() }) {
+                        log::info!("resumed under a full-screen app: display refresh deferred");
+                        shell.deferred_rebuild = true;
+                    } else {
+                        services::refresh_displays();
+                    }
+                });
             }
             let saver_changed = wparam.0 as u32 == PBT_POWERSETTINGCHANGE && services::power::power_setting_changed(lparam);
             if saver_changed || ((wparam.0 as u32 == PBT_POWERSETTINGCHANGE || wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE)
@@ -885,6 +894,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 HOTKEY_EMERGENCY_EXIT => {
                     log::info!("emergency exit hotkey pressed");
                     let _ = unsafe { DestroyWindow(hwnd) };
+                }
+                // A popup over a game in exclusive full screen takes it out
+                // of full screen and minimizes it, like the bars used to.
+                id @ (HOTKEY_LAUNCHER | HOTKEY_CLIPBOARD | HOTKEY_BOOKMARKS) if wininfo::exclusive_fullscreen() => {
+                    log::info!("shortcut {id} ignored: a game holds exclusive full screen");
                 }
                 HOTKEY_LAUNCHER => open_launcher(hwnd),
                 HOTKEY_OVERVIEW if !popup::game_mode() => popup::toggle_overview(),
