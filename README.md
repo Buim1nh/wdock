@@ -83,6 +83,7 @@ All screenshots are 1920×1080.
 - Live window previews on hover.
 - Drag to reorder or pin, and a right-click menu. **Force quit** ends the app and every process it started, for apps that keep running in the tray after their window closes.
 - Middle-click an icon for a new window; scroll over an icon to step through that app's windows.
+- **Unread badges:** a red count on the icon when an app puts one at the start of its window title, as browsers, mail and chat apps do ("(3) Inbox"). Windows offers no way to read the taskbar's own badges.
 - An app launched from the dock bounces until its window appears.
 - Smart auto-hide: the dock slides away while a window overlaps it and comes back at the bottom edge.
 

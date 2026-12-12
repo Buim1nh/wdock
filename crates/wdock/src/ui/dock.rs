@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ID2D1Bitmap1};
-use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -967,6 +967,26 @@ impl Dock {
 
 
 
+/// A red count at the icon's top-right corner, like macOS's dock badges.
+fn paint_badge(cx: &PaintCx, icon: D2D_RECT_F, count: u32) {
+    let label = if count > 99 { "99+".to_owned() } else { count.to_string() };
+    let side = icon.right - icon.left;
+    let height = (side * 0.40).max(14.0 * cx.scale);
+    // DWrite sizes are in DIPs here; the badge scales with the (magnified) icon.
+    let Ok(format) = text::format(cx, text::UI_FONT, height * 0.62 / cx.scale, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER) else {
+        return;
+    };
+    let (w, _) = text::measure(&cx.gfx.dwrite, &label, &format, f32::MAX);
+    let width = (w + height * 0.5).max(height);
+    let right = icon.right + height * 0.18;
+    let top = icon.top - height * 0.18;
+    let pill = rect(right - width, top, right, top + height);
+    if let Ok(brush) = cx.gfx.brush(rgba(255, 59, 48, 1.0)) {
+        unsafe { cx.dc.FillRoundedRectangle(&rounded(pill, height / 2.0), &brush) };
+    }
+    text::draw(cx, &label, &format, pill, rgba(255, 255, 255, 1.0));
+}
+
 impl View for Dock {
     fn attach(&mut self, hwnd: HWND) {
         self.hwnd = hwnd;
@@ -1081,6 +1101,9 @@ impl View for Dock {
                 let opacity = if dragged == Some(index) { 0.3 } else { 1.0 };
                 unsafe {
                     cx.dc.DrawBitmap(&bitmap, Some(&dest), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+                }
+                if let Some(count) = self.entries[index].badge.filter(|_| dragged != Some(index)) {
+                    paint_badge(cx, dest, count);
                 }
             }
 

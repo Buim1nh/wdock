@@ -83,6 +83,7 @@ Tất cả ảnh có độ phân giải 1920×1080.
 - Xem trước cửa sổ trực tiếp khi rê chuột.
 - Kéo thả để sắp xếp hoặc ghim, có menu chuột phải. **Force quit** tắt app cùng mọi tiến trình nó tạo ra, dùng cho app vẫn chạy ngầm dưới khay sau khi đóng cửa sổ.
 - Bấm chuột giữa vào icon để mở cửa sổ mới; cuộn chuột trên icon để lần lượt chuyển qua các cửa sổ của app đó.
+- **Badge chưa đọc:** số đỏ trên icon khi app ghi số đó ở đầu tiêu đề cửa sổ, như trình duyệt, mail, app chat ("(3) Inbox"). Windows không có API để đọc badge của taskbar.
 - App mở từ dock sẽ nảy cho tới khi cửa sổ của nó hiện ra.
 - Tự ẩn thông minh: dock trượt xuống khi có cửa sổ đè lên và hiện lại khi đưa chuột xuống đáy màn hình.
 
