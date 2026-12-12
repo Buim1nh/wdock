@@ -130,14 +130,77 @@ pub enum Renderer {
     Gpu,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// Where a bar appears: `"all"`, `"primary"`, `"secondary"` (every monitor
+/// but the primary) or `"2"`, a monitor counted left to right from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MonitorScope {
     All,
     Primary,
+    Secondary,
+    Number(u32),
     /// Docks only: one dock, on the monitor where the pointer last reached
-    /// the bottom edge. Top bars treat it as `All`.
+    /// the bottom edge. Top bars and the island treat it as `All`.
     Follow,
+}
+
+impl MonitorScope {
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text.trim().to_ascii_lowercase().as_str() {
+            "all" => Self::All,
+            "primary" => Self::Primary,
+            "secondary" => Self::Secondary,
+            "follow" => Self::Follow,
+            n => Self::Number(n.parse().ok().filter(|n| *n >= 1)?),
+        })
+    }
+
+    pub fn as_toml(self) -> String {
+        match self {
+            Self::All => "\"all\"".into(),
+            Self::Primary => "\"primary\"".into(),
+            Self::Secondary => "\"secondary\"".into(),
+            Self::Follow => "\"follow\"".into(),
+            Self::Number(n) => format!("\"{n}\""),
+        }
+    }
+
+    /// Whether the monitor at `number` (1-based, left to right) is in scope.
+    pub fn includes(self, primary: bool, number: u32) -> bool {
+        match self {
+            Self::All | Self::Follow => true,
+            Self::Primary => primary,
+            Self::Secondary => !primary,
+            Self::Number(n) => n == number,
+        }
+    }
+
+    /// The settings-panel cycle for `count` monitors; `follow` only for docks.
+    pub fn next(self, count: u32, dock: bool) -> Self {
+        let mut cycle = vec![Self::All, Self::Primary];
+        if count > 1 {
+            cycle.push(Self::Secondary);
+            cycle.extend((1..=count).map(Self::Number));
+            if dock {
+                cycle.push(Self::Follow);
+            }
+        }
+        let i = cycle.iter().position(|s| *s == self);
+        cycle[i.map_or(0, |i| (i + 1) % cycle.len())]
+    }
+}
+
+impl<'de> Deserialize<'de> for MonitorScope {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw { Text(String), Number(u32) }
+        let text = match Raw::deserialize(deserializer)? {
+            Raw::Text(text) => text,
+            Raw::Number(n) => n.to_string(),
+        };
+        Self::parse(&text).ok_or_else(|| serde::de::Error::custom(format!(
+            "monitors = \"{text}\": use \"all\", \"primary\", \"secondary\", \"follow\" or a monitor number")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -237,6 +300,8 @@ pub struct IslandConfig {
     /// Opt-in, memory-only text clipboard history.
     pub clipboard_history: bool,
     pub widget_order: Vec<String>,
+    /// None follows `[topbar] monitors`.
+    pub monitors: Option<MonitorScope>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -318,6 +383,7 @@ impl Default for IslandConfig {
             pomodoro_work: 25, pomodoro_break: 5, notices: true, animate_equalizer: true,
             file_shelf: true, clipboard_history: false, lyrics_background_motion: true,
             widget_order: vec!["media".into(), "files".into()],
+            monitors: None,
         }
     }
 }
@@ -388,6 +454,23 @@ mod tests {
     fn template_matches_defaults() {
         let template: Config = toml::from_str(DEFAULT_CONFIG).unwrap();
         assert_eq!(template, Config::default());
+    }
+
+    #[test]
+    fn monitor_scopes_parse_and_cycle() {
+        let config: Config = toml::from_str("[topbar]\nmonitors = \"secondary\"\n[dock]\nmonitors = 2\n[island]\nmonitors = \"1\"").unwrap();
+        assert_eq!(config.topbar.monitors, MonitorScope::Secondary);
+        assert_eq!(config.dock.monitors, MonitorScope::Number(2));
+        assert_eq!(config.island.monitors, Some(MonitorScope::Number(1)));
+        assert!(toml::from_str::<Config>("[dock]\nmonitors = \"0\"").is_err());
+        assert!(MonitorScope::Secondary.includes(false, 2) && !MonitorScope::Secondary.includes(true, 1));
+        assert!(MonitorScope::Number(2).includes(true, 2) && !MonitorScope::Number(2).includes(false, 1));
+        assert_eq!(MonitorScope::Primary.next(1, true), MonitorScope::All);
+        assert_eq!(MonitorScope::Primary.next(2, false), MonitorScope::Secondary);
+        assert_eq!(MonitorScope::Number(2).next(2, false), MonitorScope::All);
+        assert_eq!(MonitorScope::Number(2).next(2, true), MonitorScope::Follow);
+        assert_eq!(MonitorScope::Follow.next(2, true), MonitorScope::All);
+        assert_eq!(MonitorScope::Number(5).next(2, false), MonitorScope::All);
     }
 
     #[test]

@@ -24,7 +24,8 @@ renderer = "software"
 [topbar]
 # Height in device-independent pixels (scaled by each monitor's DPI).
 height = 30
-# Show a top bar on "all" monitors or only the "primary" one.
+# Show a top bar on "all" monitors, the "primary" one, every other one
+# ("secondary"), or one monitor by number counted left to right ("2").
 monitors = "all"
 # Windows date/time pictures: https://learn.microsoft.com/windows/win32/intl/day--month--year--and-era-format-pictures
 date_format = "ddd d MMM"
@@ -103,6 +104,8 @@ notices = true
 # plays the animation, so wdock does no work per frame; false keeps still bars.
 animate_equalizer = true
 
+# Monitors for the Island, like [topbar] monitors; left out, it follows the top bar.
+# monitors = "primary"
 [game_mode]
 # While a full-screen app is in front, the bars on its monitor hide and wdock
 # stops drawing. Executable names listed here override the detection:

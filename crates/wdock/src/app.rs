@@ -303,7 +303,7 @@ impl Shell {
         bar::hold_hidden(held);
         for monitor in &monitors {
             let m = monitor.rect;
-            if in_scope(self.config.topbar.monitors, monitor) {
+            if in_scope(self.config.topbar.monitors, monitor, &monitors) {
                 match self.create_topbar(&gfx, &theme, monitor) {
                     Ok(hwnd) => {
                         self.bars.push((hwnd, monitor.handle));
@@ -316,7 +316,8 @@ impl Shell {
                     Err(err) => log::error!("failed to create top bar: {err}"),
                 }
             }
-            if self.config.island.enabled && in_scope(self.config.topbar.monitors, monitor) {
+            if self.config.island.enabled
+                && in_scope(self.config.island.monitors.unwrap_or(self.config.topbar.monitors), monitor, &monitors) {
                 match island::create(&gfx, &theme, &self.config.island, monitor, self.config.topbar.height) {
                     Ok(hwnd) => self.bars.push((hwnd, monitor.handle)),
                     Err(err) => log::error!("failed to create island: {err}"),
@@ -324,7 +325,7 @@ impl Shell {
             }
             let dock_here = match self.config.dock.monitors {
                 MonitorScope::Follow => self.dock_monitor == Some(monitor.handle),
-                scope => in_scope(scope, monitor),
+                scope => in_scope(scope, monitor, &monitors),
             };
             if dock_here {
                 self.create_dock(&gfx, &theme, monitor);
@@ -615,8 +616,8 @@ impl Shell {
     }
 }
 
-fn in_scope(scope: MonitorScope, monitor: &Monitor) -> bool {
-    scope != MonitorScope::Primary || monitor.primary
+fn in_scope(scope: MonitorScope, monitor: &Monitor, monitors: &[Monitor]) -> bool {
+    scope.includes(monitor.primary, monitors::number(monitors, monitor.handle))
 }
 
 /// Where a following dock goes after a rebuild: where it was, else the

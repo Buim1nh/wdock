@@ -50,6 +50,14 @@ unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data: 
     true.into()
 }
 
+/// 1-based position of `handle` counted left to right, then top to bottom,
+/// the numbering `monitors = "2"` uses; 0 when it is not in the list.
+pub fn number(monitors: &[Monitor], handle: HMONITOR) -> u32 {
+    let mut order: Vec<&Monitor> = monitors.iter().collect();
+    order.sort_by_key(|m| (m.rect.left, m.rect.top));
+    order.iter().position(|m| m.handle == handle).map_or(0, |i| i as u32 + 1)
+}
+
 /// The monitor under the mouse pointer (the primary one if that fails).
 pub fn under_cursor() -> HMONITOR {
     use windows::Win32::Foundation::POINT;
