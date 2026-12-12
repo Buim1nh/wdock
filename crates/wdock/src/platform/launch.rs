@@ -1,9 +1,18 @@
 use std::thread;
 
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{PCWSTR, w};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{
+    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
+    CoUninitialize, IDispatch, IServiceProvider,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Shell::{
+    CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual, IShellWindows, SEE_MASK_NOASYNC,
+    SHELLEXECUTEINFOW, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellExecuteExW,
+    ShellWindows,
+};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, SW_SHOWNORMAL};
+use windows::core::{BSTR, Interface, PCWSTR, Result, w};
 
 /// Opens a path, URI or `shell:AppsFolder\<AUMID>` without blocking the UI thread.
 pub fn open(target: &str) {
@@ -34,18 +43,11 @@ fn launch_with(target: &str, parameters: &str, elevate: bool) {
     let parameters = parameters.to_owned();
     let spawned = thread::Builder::new().name("launch".into()).spawn(move || {
         let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok() };
-        let file: Vec<u16> = target.encode_utf16().chain([0]).collect();
-        let params: Vec<u16> = parameters.encode_utf16().chain([0]).collect();
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOASYNC,
-            lpVerb: if elevate { w!("runas") } else { PCWSTR::null() },
-            lpFile: PCWSTR(file.as_ptr()),
-            lpParameters: if parameters.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        match unsafe { ShellExecuteExW(&mut info) } {
+        let launched = in_explorer(&target, &parameters, elevate).or_else(|err| {
+            log::warn!("explorer could not open {target}, launching directly: {err}");
+            directly(&target, &parameters, elevate)
+        });
+        match launched {
             Ok(()) => log::info!("launched {target}"),
             Err(err) => log::warn!("failed to launch {target}: {err}"),
         }
@@ -54,6 +56,46 @@ fn launch_with(target: &str, parameters: &str, elevate: bool) {
     if let Err(err) = spawned {
         log::error!("could not spawn launch thread: {err}");
     }
+}
+
+/// Runs the target inside explorer. A direct ShellExecute makes every app a
+/// child of wdock, and Task Manager then adds a game's memory, CPU and disk to
+/// wdock's row. A failure inside explorer surfaces as its own dialog, not here.
+fn in_explorer(target: &str, parameters: &str, elevate: bool) -> Result<()> {
+    unsafe {
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        let (location, root) = (VARIANT::from(CSIDL_DESKTOP as i32), VARIANT::default());
+        let mut desktop_window = 0;
+        let desktop = windows.FindWindowSW(&location, &root, SWC_DESKTOP, &mut desktop_window, SWFO_NEEDDISPATCH)?;
+        let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        let view: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+        let shell: IShellDispatch2 = view.cast::<IShellFolderViewDual>()?.Application()?.cast()?;
+        // The click gave wdock the foreground right; explorer needs it for the new window.
+        let _ = AllowSetForegroundWindow(super::wininfo::process_id(HWND(desktop_window as isize as _)));
+        let optional = |value: &str| if value.is_empty() { VARIANT::default() } else { VARIANT::from(BSTR::from(value)) };
+        shell.ShellExecute(
+            &BSTR::from(target),
+            &optional(parameters),
+            &VARIANT::default(),
+            &optional(if elevate { "runas" } else { "" }),
+            &VARIANT::from(SW_SHOWNORMAL.0),
+        )
+    }
+}
+
+fn directly(target: &str, parameters: &str, elevate: bool) -> Result<()> {
+    let file: Vec<u16> = target.encode_utf16().chain([0]).collect();
+    let params: Vec<u16> = parameters.encode_utf16().chain([0]).collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: if elevate { w!("runas") } else { PCWSTR::null() },
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if parameters.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }
 }
 
 /// Runs a PowerShell script elevated (UAC prompt) in a console that stays open
@@ -122,5 +164,13 @@ mod tests {
         assert!(super::supports_elevation(r"C:\Apps\Editor.lnk"));
         assert!(!super::supports_elevation("ms-settings:"));
         assert!(!super::supports_elevation(r"shell:AppsFolder\Example.App!Main"));
+    }
+
+    #[test]
+    #[ignore = "starts charmap through the running explorer"]
+    fn explorer_opens_the_target() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        super::in_explorer("charmap.exe", "", false).unwrap();
     }
 }
