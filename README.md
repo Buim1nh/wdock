@@ -244,16 +244,16 @@ Change or turn off the first four in the `[shortcuts]` section of `config.toml` 
 
 ## Settings
 
-Changing options does not need the setup again. Click the status icons in the top bar, then **wdock settings**. The panel changes:
+Changing options does not need the setup again. Click the status icons in the top bar, then **wdock settings**. The panel is grouped like `config.toml` and changes:
 
-- theme, backdrop, font (and **Use font in Windows** / **Windows default font**), top bar on all monitors or only the primary one
-- dock auto-hide, hover effect (magnify or glass), icon size and hover size
-- Dynamic Island on/off, style (Island or Notch) and notch width, animated equalizer, lyrics background motion, file shelf and tab order; opt-in text clipboard history in RAM
+- **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
+- **Top bar:** all monitors or only the primary one, height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
+- **Dock:** which monitors, which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
+- **Dynamic Island:** on/off, style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
+- **Shortcuts:** click a row, then press the new combination (it needs Win, Ctrl or Alt). **Esc** cancels and **Del** turns the shortcut off. A combination already used by another wdock shortcut is refused. Only keys sent to the open panel are read; there is still no keyboard hook.
 - start at sign-in (a per-user scheduled task named `wdock`, the same one the setup creates)
 
-Each change is saved to `config.toml` (comments and other keys are kept) and applies at once. **Open config file** opens the file in your default editor for the other keys.
-
-Keys that are not in the panel (for example `[topbar] height`) can be edited in the file; they apply as soon as it is saved.
+Each change is saved to `config.toml` (comments and other keys are kept) and applies at once. **Open config file**, or the **Game mode apps** row, opens the file in your default editor for the rest: lists such as `[game_mode]`, `[tray] overflow` and `[dock] pinned`, and custom date, time or accent values.
 
 ## Configuration
 

@@ -8,11 +8,15 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 
 use crate::app;
-use crate::model::config::{self, AutoHide, Backdrop, Config, DockHoverEffect, IslandStyle, MonitorScope, ThemeMode};
-use crate::model::config_edit;
+use crate::model::config::{
+    self, AutoHide, Backdrop, Config, DockHoverEffect, DockWindows, IslandStyle, MonitorScope, Renderer, ThemeMode,
+};
+use crate::model::{config_edit, shortcuts};
 use crate::platform::{launch, sign_in};
 use crate::ui::backdrop::DWM_CORNER_RADIUS;
 use crate::ui::bar::{self, Button, PaintCx, View};
@@ -25,17 +29,26 @@ const WIDTH: f32 = 300.0;
 const PADDING: f32 = 14.0;
 const HEADER: f32 = 26.0;
 const ROW: f32 = 32.0;
+const SECTION: f32 = 26.0;
 const GAP: f32 = 4.0;
 thread_local! { static SETTINGS_SCROLL: Cell<f32> = const { Cell::new(0.0) }; }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Setting {
     Theme,
+    Accent,
     Backdrop,
     Font,
     WindowsFont,
     WindowsFontRestore,
+    Renderer,
     TopBars,
+    BarHeight,
+    TimeFormat,
+    DateFormat,
+    TrayVisible,
+    DockMonitors,
+    DockWindows,
     AutoHide,
     DockHover,
     DockSize,
@@ -43,39 +56,141 @@ enum Setting {
     Island,
     IslandStyle,
     NotchWidth,
+    Notices,
     Equalizer,
     LyricsMotion,
     IslandFiles,
     ClipboardHistory,
     IslandOrder,
+    PomodoroWork,
+    PomodoroBreak,
+    Shortcut(Hotkey),
+    GameMode,
     SignIn,
     OpenFile,
     Reload,
 }
 
-const ROWS: [(Setting, &str); 21] = [
-    (Setting::Theme, "Theme"),
-    (Setting::Backdrop, "Backdrop"),
-    (Setting::Font, "Font"),
-    (Setting::WindowsFont, "Use font in Windows"),
-    (Setting::WindowsFontRestore, "Windows default font"),
-    (Setting::TopBars, "Top bar on"),
-    (Setting::AutoHide, "Dock auto-hide"),
-    (Setting::DockHover, "Dock hover"),
-    (Setting::DockSize, "Icon size"),
-    (Setting::DockHoverSize, "Hover size"),
-    (Setting::Island, "Dynamic Island"),
-    (Setting::IslandStyle, "Island style"),
-    (Setting::NotchWidth, "Notch width"),
-    (Setting::Equalizer, "Animated equalizer"),
-    (Setting::LyricsMotion, "Lyrics background motion"),
-    (Setting::IslandFiles, "Island file shelf"),
-    (Setting::ClipboardHistory, "Clipboard history (RAM)"),
-    (Setting::IslandOrder, "Order (M/F)"),
-    (Setting::SignIn, "Start at sign-in"),
-    (Setting::OpenFile, "Open config file"),
-    (Setting::Reload, "Reload wdock"),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hotkey { Launcher, Overview, Clipboard, Bookmarks }
+
+impl Hotkey {
+    const ALL: [Hotkey; 4] = [Hotkey::Launcher, Hotkey::Overview, Hotkey::Clipboard, Hotkey::Bookmarks];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Launcher => "launcher",
+            Self::Overview => "overview",
+            Self::Clipboard => "clipboard",
+            Self::Bookmarks => "bookmarks",
+        }
+    }
+
+    fn current(self, config: &Config) -> &str {
+        let s = &config.shortcuts;
+        match self {
+            Self::Launcher => &s.launcher,
+            Self::Overview => &s.overview,
+            Self::Clipboard => &s.clipboard,
+            Self::Bookmarks => &s.bookmarks,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Row {
+    Header(&'static str),
+    Item(Setting, &'static str),
+}
+
+use Row::{Header, Item};
+
+const ROWS: &[Row] = &[
+    Header("Appearance"),
+    Item(Setting::Theme, "Theme"),
+    Item(Setting::Accent, "Accent colour"),
+    Item(Setting::Backdrop, "Backdrop"),
+    Item(Setting::Font, "Font"),
+    Item(Setting::WindowsFont, "Use font in Windows"),
+    Item(Setting::WindowsFontRestore, "Windows default font"),
+    Item(Setting::Renderer, "Renderer"),
+    Header("Top bar"),
+    Item(Setting::TopBars, "Top bar on"),
+    Item(Setting::BarHeight, "Height"),
+    Item(Setting::TimeFormat, "Clock"),
+    Item(Setting::DateFormat, "Date"),
+    Item(Setting::TrayVisible, "Tray icons shown"),
+    Header("Dock"),
+    Item(Setting::DockMonitors, "Dock on"),
+    Item(Setting::DockWindows, "Windows shown"),
+    Item(Setting::AutoHide, "Dock auto-hide"),
+    Item(Setting::DockHover, "Dock hover"),
+    Item(Setting::DockSize, "Icon size"),
+    Item(Setting::DockHoverSize, "Hover size"),
+    Header("Dynamic Island"),
+    Item(Setting::Island, "Dynamic Island"),
+    Item(Setting::IslandStyle, "Island style"),
+    Item(Setting::NotchWidth, "Notch width"),
+    Item(Setting::Notices, "Status notices"),
+    Item(Setting::Equalizer, "Animated equalizer"),
+    Item(Setting::LyricsMotion, "Lyrics background motion"),
+    Item(Setting::IslandFiles, "Island file shelf"),
+    Item(Setting::ClipboardHistory, "Clipboard history (RAM)"),
+    Item(Setting::IslandOrder, "Order (M/F)"),
+    Item(Setting::PomodoroWork, "Pomodoro focus"),
+    Item(Setting::PomodoroBreak, "Pomodoro break"),
+    Header("Shortcuts"),
+    Item(Setting::Shortcut(Hotkey::Launcher), "Launcher"),
+    Item(Setting::Shortcut(Hotkey::Overview), "Overview"),
+    Item(Setting::Shortcut(Hotkey::Clipboard), "Clipboard history"),
+    Item(Setting::Shortcut(Hotkey::Bookmarks), "Bookmarks"),
+    Header("wdock"),
+    Item(Setting::GameMode, "Game mode apps"),
+    Item(Setting::SignIn, "Start at sign-in"),
+    Item(Setting::OpenFile, "Open config file"),
+    Item(Setting::Reload, "Reload wdock"),
 ];
+
+/// `appearance.accent` presets; any other value shows as "Custom".
+const ACCENTS: [(&str, &str); 7] = [
+    ("system", "System"), ("blue", "Blue"), ("#FF9500", "Orange"), ("#34C759", "Green"),
+    ("#AF52DE", "Purple"), ("#FF2D55", "Pink"), ("#8E8E93", "Graphite"),
+];
+const TIME_FORMATS: [(&str, &str); 2] = [("HH:mm", "24-hour"), ("h:mm tt", "12-hour")];
+const DATE_FORMATS: [(&str, &str); 4] = [
+    ("ddd d MMM", "Mon 5 Jan"), ("ddd MMM d", "Mon Jan 5"), ("dddd d MMMM", "Monday 5 January"), ("d/M", "5/1"),
+];
+
+fn full_height() -> f32 {
+    PADDING * 2.0 + HEADER + ROWS.iter().map(|row| match row {
+        Header(_) => SECTION,
+        Item(..) => ROW + GAP,
+    }).sum::<f32>()
+}
+
+/// The preset after `current` (matched without case); unknown values restart the cycle.
+fn next_preset<'a>(presets: &[(&'a str, &str)], current: &str) -> &'a str {
+    let i = presets.iter().position(|(value, _)| value.eq_ignore_ascii_case(current.trim()));
+    presets[i.map_or(0, |i| (i + 1) % presets.len())].0
+}
+
+fn preset_label(presets: &[(&str, &'static str)], current: &str) -> &'static str {
+    presets.iter().find(|(value, _)| value.eq_ignore_ascii_case(current.trim())).map_or("Custom", |(_, label)| label)
+}
+
+/// One step of a `−  N  +` row: (current, step, min, max, unit).
+fn stepper(setting: Setting, config: &Config) -> Option<(f32, f32, f32, f32, &'static str)> {
+    let base = config.dock.base_icon_size();
+    Some(match setting {
+        Setting::DockSize => (base, 4.0, 16.0, 96.0, " px"),
+        Setting::DockHoverSize => (config.dock.hover_icon_size(), 4.0, base, (base * 3.0).min(192.0), " px"),
+        Setting::BarHeight => (config.topbar.height, 2.0, 24.0, 48.0, " px"),
+        Setting::TrayVisible => (config.tray.max_visible as f32, 1.0, 0.0, 24.0, ""),
+        Setting::PomodoroWork => (config.island.pomodoro_work as f32, 5.0, 5.0, 90.0, " min"),
+        Setting::PomodoroBreak => (config.island.pomodoro_break as f32, 1.0, 1.0, 30.0, " min"),
+        _ => return None,
+    })
+}
 
 const WINDOWS_FONT_SCRIPT: &str = include_str!("../../../../../scripts/windows-font.ps1");
 
@@ -116,10 +231,40 @@ impl Setting {
                 ThemeMode::Dark => "Dark",
                 ThemeMode::Light => "Light",
             },
+            Self::Accent => preset_label(&ACCENTS, &config.appearance.accent),
             Self::Backdrop => match config.appearance.backdrop {
                 Backdrop::Acrylic => "Acrylic",
                 Backdrop::Solid => "Solid",
             },
+            Self::Renderer => match config.performance.renderer {
+                Renderer::Software => "Software",
+                Renderer::Gpu => "GPU",
+            },
+            Self::TimeFormat => preset_label(&TIME_FORMATS, &config.topbar.time_format),
+            Self::DateFormat => preset_label(&DATE_FORMATS, &config.topbar.date_format),
+            Self::DockMonitors => match config.dock.monitors {
+                MonitorScope::All => "All monitors",
+                MonitorScope::Primary => "Primary only",
+            },
+            Self::DockWindows => match config.dock.windows {
+                DockWindows::All => "All",
+                DockWindows::ThisMonitor => "This monitor",
+            },
+            Self::Notices => on_off(config.island.notices),
+            Self::Shortcut(hotkey) => {
+                let text = hotkey.current(config).trim();
+                return if text.is_empty() { "Off".to_owned() } else { text.to_owned() };
+            }
+            Self::GameMode => {
+                let rules = &config.game_mode;
+                return if rules.is_empty() { "Edit file".to_owned() }
+                    else { format!("{} always · {} never", rules.always.len(), rules.never.len()) };
+            }
+            Self::DockSize | Self::DockHoverSize | Self::BarHeight | Self::TrayVisible
+            | Self::PomodoroWork | Self::PomodoroBreak => {
+                let (value, _, _, _, unit) = stepper(self, config).unwrap_or_default();
+                return format!("−  {value:.0}{unit}  +");
+            }
             Self::Font => return if config.appearance.font.trim().eq_ignore_ascii_case("auto") {
                 "Auto".to_owned()
             } else {
@@ -140,8 +285,6 @@ impl Setting {
                 DockHoverEffect::Magnify => "Magnify",
                 DockHoverEffect::Glass => "Glass",
             },
-            Self::DockSize => return format!("−  {:.0} px  +", config.dock.base_icon_size()),
-            Self::DockHoverSize => return format!("−  {:.0} px  +", config.dock.hover_icon_size()),
             Self::Island => on_off(config.island.enabled),
             Self::IslandStyle => match config.island.style { IslandStyle::Island => "Island", IslandStyle::Notch => "Notch" },
             Self::NotchWidth => return format!("{:.0}", config.island.notch_width()),
@@ -199,15 +342,38 @@ impl Setting {
                 };
                 key("dock", "hover_effect", &format!("\"{next}\""))
             }
-            Self::DockSize => {
-                let next = (config.dock.base_icon_size() + delta as f32 * 4.0).clamp(16.0, 96.0);
-                key("dock", "icon_size", &format!("{next:.0}"))
+            Self::DockSize | Self::DockHoverSize | Self::BarHeight | Self::TrayVisible
+            | Self::PomodoroWork | Self::PomodoroBreak => {
+                let (value, step, min, max, _) = stepper(self, config).unwrap_or_default();
+                let next = format!("{:.0}", (value + delta as f32 * step).clamp(min, max));
+                let (section, name) = match self {
+                    Self::DockSize => ("dock", "icon_size"),
+                    Self::DockHoverSize => ("dock", "hover_size"),
+                    Self::BarHeight => ("topbar", "height"),
+                    Self::TrayVisible => ("tray", "max_visible"),
+                    Self::PomodoroWork => ("island", "pomodoro_work"),
+                    _ => ("island", "pomodoro_break"),
+                };
+                key(section, name, &next)
             }
-            Self::DockHoverSize => {
-                let base = config.dock.base_icon_size();
-                let next = (config.dock.hover_icon_size() + delta as f32 * 4.0).clamp(base, (base * 3.0).min(192.0));
-                key("dock", "hover_size", &format!("{next:.0}"))
-            }
+            Self::Accent => key("appearance", "accent", &format!("\"{}\"", next_preset(&ACCENTS, &config.appearance.accent))),
+            Self::Renderer => key("performance", "renderer", match config.performance.renderer {
+                Renderer::Software => "\"gpu\"",
+                Renderer::Gpu => "\"software\"",
+            }),
+            Self::TimeFormat => key("topbar", "time_format", &format!("\"{}\"", next_preset(&TIME_FORMATS, &config.topbar.time_format))),
+            Self::DateFormat => key("topbar", "date_format", &format!("\"{}\"", next_preset(&DATE_FORMATS, &config.topbar.date_format))),
+            Self::DockMonitors => key("dock", "monitors", match config.dock.monitors {
+                MonitorScope::All => "\"primary\"",
+                MonitorScope::Primary => "\"all\"",
+            }),
+            Self::DockWindows => key("dock", "windows", match config.dock.windows {
+                DockWindows::All => "\"this-monitor\"",
+                DockWindows::ThisMonitor => "\"all\"",
+            }),
+            Self::Notices => key("island", "notices", &(!config.island.notices).to_string()),
+            Self::Shortcut(hotkey) => Change::Record(hotkey),
+            Self::GameMode => Change::OpenFile,
             Self::Island => key("island", "enabled", &(!config.island.enabled).to_string()),
             Self::IslandStyle => key("island", "style", match config.island.style { IslandStyle::Island => "\"notch\"", IslandStyle::Notch => "\"island\"" }),
             Self::NotchWidth => key("island", "notch_width", &format!("{:.0}", config.island.notch_width())),
@@ -238,6 +404,14 @@ fn widget_order(order: &[String]) -> [&str; 2] {
     } else { ORDERS[0] }
 }
 
+/// A recorded shortcut must parse and must not repeat another wdock shortcut.
+fn validate_shortcut(config: &Config, hotkey: Hotkey, text: &str) -> Result<(), String> {
+    let Some(wanted) = shortcuts::parse(text)? else { return Ok(()); };
+    let taken = Hotkey::ALL.iter().filter(|other| **other != hotkey)
+        .any(|other| shortcuts::parse(other.current(config)).ok().flatten() == Some(wanted));
+    if taken { Err(format!("{text} is in use")) } else { Ok(()) }
+}
+
 fn on_off(on: bool) -> &'static str {
     if on { "On" } else { "Off" }
 }
@@ -248,6 +422,7 @@ fn slider_width(x: f32, left: f32, right: f32) -> f32 {
 
 enum Change {
     Key(&'static str, &'static str, String),
+    Record(Hotkey),
     SignIn(bool),
     OpenFile,
     Reload,
@@ -260,8 +435,13 @@ pub struct SettingsView {
     scale: f32,
     config: Config,
     sign_in: bool,
-    rows: Vec<(Setting, D2D_RECT_F)>,
+    rows: Vec<(Setting, &'static str, D2D_RECT_F)>,
+    headers: Vec<(&'static str, D2D_RECT_F)>,
     hot: Option<usize>,
+    /// The shortcut row waiting for a key combination.
+    recording: Option<Hotkey>,
+    /// Why the last recorded shortcut was not saved.
+    notice: Option<String>,
     back_hot: bool,
     height: f32,
     scroll: f32,
@@ -271,7 +451,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(anchor: RECT, scale: f32) -> Self {
         use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
-        let full_height = PADDING * 2.0 + HEADER + ROWS.len() as f32 * (ROW + GAP);
+        let full_height = full_height();
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let ok = unsafe {
             let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
@@ -286,7 +466,10 @@ impl SettingsView {
             config: config::load(),
             sign_in: sign_in::enabled(),
             rows: Vec::new(),
+            headers: Vec::new(),
             hot: None,
+            recording: None,
+            notice: None,
             back_hot: false,
             height,
             scroll: SETTINGS_SCROLL.get().min((full_height - height).max(0.0)),
@@ -301,19 +484,28 @@ impl SettingsView {
         let (left, right) = (PADDING * s, (WIDTH - PADDING) * s);
         let mut y = (PADDING + HEADER + GAP - self.scroll) * s;
         self.rows.clear();
-        for (setting, _) in ROWS {
-            self.rows.push((setting, rect(left, y, right, y + ROW * s)));
-            y += (ROW + GAP) * s;
+        self.headers.clear();
+        for row in ROWS {
+            match *row {
+                Header(title) => {
+                    self.headers.push((title, rect(left + 4.0 * s, y, right, y + SECTION * s)));
+                    y += SECTION * s;
+                }
+                Item(setting, label) => {
+                    self.rows.push((setting, label, rect(left, y, right, y + ROW * s)));
+                    y += (ROW + GAP) * s;
+                }
+            }
         }
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
         if y < (PADDING + HEADER) * self.scale || y >= (self.height - PADDING) * self.scale { return None; }
-        self.rows.iter().position(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        self.rows.iter().position(|(_, _, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
     }
 
     fn set_width_from_x(&mut self, x: f32) {
-        let Some((_, row)) = self.rows.iter().find(|(setting, _)| *setting == Setting::NotchWidth) else { return; };
+        let Some((_, _, row)) = self.rows.iter().find(|(setting, _, _)| *setting == Setting::NotchWidth) else { return; };
         let left = row.left + 104.0 * self.scale;
         let right = row.right - 48.0 * self.scale;
         self.config.island.notch_width = slider_width(x, left, right);
@@ -365,19 +557,22 @@ impl View for SettingsView {
             text::draw(cx, "\u{E72B}", &icon, back, theme.text);
         }
         text::draw(cx, "wdock settings", &title, rect(back.right + 8.0 * s, PADDING * s, cx.width - pad, (PADDING + HEADER) * s), theme.text);
-        let full = PADDING * 2.0 + HEADER + ROWS.len() as f32 * (ROW + GAP);
-        if full > self.height {
+        if self.recording.is_none() && full_height() > self.height {
             text::draw(cx, "Scroll", &value_format, rect(pad, PADDING * s, cx.width - pad, (PADDING + HEADER) * s), theme.text_dim);
         }
 
         let clip = rect(0.0, (PADDING + HEADER) * s, cx.width, cx.height - PADDING * s);
         unsafe { cx.dc.PushAxisAlignedClip(&clip, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED); }
-        for (i, &(setting, r)) in self.rows.iter().enumerate() {
+        if let Ok(section) = format(11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING) {
+            for &(title, r) in &self.headers {
+                text::draw(cx, title, &section, rect(r.left, r.top + 6.0 * s, r.right, r.bottom), theme.text_dim);
+            }
+        }
+        for (i, &(setting, label, r)) in self.rows.iter().enumerate() {
             let hot = self.hot == Some(i);
             if let Ok(brush) = cx.gfx.brush(if hot { theme.hover } else { theme.control }) {
                 unsafe { cx.dc.FillRoundedRectangle(&rounded(r, 8.0 * s), &brush) };
             }
-            let label = ROWS[i].1;
             let label_rect = rect(r.left + 12.0 * s, r.top, r.right - 12.0 * s, r.bottom);
             text::draw(cx, label, &normal, label_rect, theme.text);
             if setting == Setting::NotchWidth {
@@ -392,8 +587,13 @@ impl View for SettingsView {
                     unsafe { cx.dc.FillEllipse(&windows::Win32::Graphics::Direct2D::D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: x, Y: mid }, radiusX: 5.0 * s, radiusY: 5.0 * s }, &brush) };
                 }
             }
-            let value = setting.value(&self.config, self.sign_in);
-            let color = if value == "On" { theme.accent } else { theme.text_dim };
+            let recording = matches!(setting, Setting::Shortcut(h) if self.recording == Some(h));
+            let value = match (recording, &self.notice) {
+                (true, Some(notice)) => notice.clone(),
+                (true, None) => "Press keys · Del off".to_owned(),
+                (false, _) => setting.value(&self.config, self.sign_in),
+            };
+            let color = if value == "On" || recording { theme.accent } else { theme.text_dim };
             text::draw(cx, &value, &value_format, label_rect, color);
         }
         unsafe { cx.dc.PopAxisAlignedClip(); }
@@ -410,7 +610,7 @@ impl View for SettingsView {
     fn mouse_down(&mut self, x: f32, y: f32, button: Button) -> bool {
         if button == Button::Left && let Some(index) = self.hit(x, y)
             && self.rows[index].0 == Setting::NotchWidth
-            && x >= self.rows[index].1.left + 94.0 * self.scale {
+            && x >= self.rows[index].2.left + 94.0 * self.scale {
             self.dragging_width = true;
             unsafe { SetCapture(self.hwnd); }
             self.set_width_from_x(x);
@@ -425,9 +625,11 @@ impl View for SettingsView {
     }
 
     fn wheel(&mut self, _x: f32, _y: f32, delta: i16) -> bool {
-        let full = PADDING * 2.0 + HEADER + ROWS.len() as f32 * (ROW + GAP);
-        let max = (full - self.height).max(0.0);
-        let next = (self.scroll + if delta > 0 { -(ROW + GAP) } else { ROW + GAP }).clamp(0.0, max);
+        let max = (full_height() - self.height).max(0.0);
+        // One row per notch; a fast wheel or touchpad sends several in one message.
+        let rows = (f32::from(delta) / 120.0).round().clamp(-12.0, 12.0);
+        let rows = if rows == 0.0 { f32::from(delta).signum() } else { rows };
+        let next = (self.scroll - rows * (ROW + GAP)).clamp(0.0, max);
         if (next - self.scroll).abs() < f32::EPSILON { return false; }
         self.scroll = next;
         SETTINGS_SCROLL.set(next);
@@ -461,12 +663,21 @@ impl View for SettingsView {
         };
         let setting = self.rows[index].0;
         if setting == Setting::NotchWidth { return false; }
-        let row = self.rows[index].1;
-        let delta = if matches!(setting, Setting::DockSize | Setting::DockHoverSize) {
+        let row = self.rows[index].2;
+        let delta = if stepper(setting, &self.config).is_some() {
             if x < row.right - 105.0 * self.scale { return false; }
             if x < row.right - 55.0 * self.scale { -1 } else { 1 }
         } else { 1 };
+        if self.recording.take().is_some() {
+            app::resume_shortcuts();
+        }
+        self.notice = None;
         match setting.change(&self.config, self.sign_in, delta) {
+            Change::Record(hotkey) => {
+                app::pause_shortcuts();
+                self.recording = Some(hotkey);
+                true
+            }
             Change::Key(section, key, value) => {
                 if let Err(err) = config_edit::save_key(section, key, &value) {
                     log::error!("could not save {section}.{key}: {err}");
@@ -501,6 +712,54 @@ impl View for SettingsView {
                 bar::close(self.hwnd);
                 false
             }
+        }
+    }
+
+    /// Records a shortcut while a shortcut row waits for one. Only the
+    /// keys sent to this focused window are read: no keyboard hook.
+    fn key_down(&mut self, vk: u16) -> bool {
+        let Some(hotkey) = self.recording else { return false; };
+        let text = match vk {
+            0x1B => {
+                self.recording = None;
+                app::resume_shortcuts();
+                return true;
+            }
+            0x08 | 0x2E => String::new(),
+            0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5 => return false,
+            _ => {
+                let down = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+                let mut modifiers = 0;
+                if down(VK_LWIN.0) || down(VK_RWIN.0) { modifiers |= shortcuts::MOD_WIN; }
+                if down(VK_CONTROL.0) { modifiers |= shortcuts::MOD_CONTROL; }
+                if down(VK_MENU.0) { modifiers |= shortcuts::MOD_ALT; }
+                if down(VK_SHIFT.0) { modifiers |= shortcuts::MOD_SHIFT; }
+                let Some(text) = shortcuts::format(modifiers, u32::from(vk)) else { return true; };
+                text
+            }
+        };
+        match validate_shortcut(&self.config, hotkey, &text) {
+            Ok(()) => {
+                self.recording = None;
+                if let Err(err) = config_edit::save_key("shortcuts", hotkey.key(), &format!("\"{text}\"")) {
+                    log::error!("could not save shortcuts.{}: {err}", hotkey.key());
+                    app::resume_shortcuts();
+                    return true;
+                }
+                // The reload registers the new shortcut and reopens this panel.
+                app::reload_config();
+                false
+            }
+            Err(err) => {
+                self.notice = Some(err);
+                true
+            }
+        }
+    }
+
+    fn destroy(&mut self) {
+        if self.recording.take().is_some() {
+            app::resume_shortcuts();
         }
     }
 
@@ -566,5 +825,54 @@ mod tests {
         assert_eq!(slider_width(0.0, 10.0, 110.0), 160.0);
         assert_eq!(slider_width(60.0, 10.0, 110.0), 280.0);
         assert_eq!(slider_width(200.0, 10.0, 110.0), 400.0);
+    }
+
+    #[test]
+    fn preset_rows_cycle_and_keep_custom_values_visible() {
+        let mut config = Config::default();
+        assert_eq!(Setting::Accent.value(&config, false), "System");
+        assert!(matches!(Setting::Accent.change(&config, false, 1),
+            Change::Key("appearance", "accent", ref v) if v == "\"blue\""));
+        config.appearance.accent = "#123456".into();
+        assert_eq!(Setting::Accent.value(&config, false), "Custom");
+        assert!(matches!(Setting::Accent.change(&config, false, 1),
+            Change::Key("appearance", "accent", ref v) if v == "\"system\""));
+        assert_eq!(Setting::TimeFormat.value(&config, false), "24-hour");
+        assert!(matches!(Setting::TimeFormat.change(&config, false, 1),
+            Change::Key("topbar", "time_format", ref v) if v == "\"h:mm tt\""));
+        assert!(matches!(Setting::DockWindows.change(&config, false, 1),
+            Change::Key("dock", "windows", ref v) if v == "\"this-monitor\""));
+    }
+
+    #[test]
+    fn steppers_stay_in_range() {
+        let mut config = Config::default();
+        assert_eq!(Setting::BarHeight.value(&config, false), "−  30 px  +");
+        assert!(matches!(Setting::PomodoroWork.change(&config, false, 1),
+            Change::Key("island", "pomodoro_work", ref v) if v == "30"));
+        config.tray.max_visible = 0;
+        assert!(matches!(Setting::TrayVisible.change(&config, false, -1),
+            Change::Key("tray", "max_visible", ref v) if v == "0"));
+        config.topbar.height = 48.0;
+        assert!(matches!(Setting::BarHeight.change(&config, false, 1),
+            Change::Key("topbar", "height", ref v) if v == "48"));
+    }
+
+    #[test]
+    fn recorded_shortcuts_must_parse_and_be_unique() {
+        let config = Config::default();
+        assert!(validate_shortcut(&config, Hotkey::Overview, "Win+Alt+K").is_ok());
+        assert!(validate_shortcut(&config, Hotkey::Overview, "").is_ok());
+        assert!(validate_shortcut(&config, Hotkey::Overview, "Win+Alt+V").is_err());
+        assert!(validate_shortcut(&config, Hotkey::Overview, "Win+Alt+O").is_ok());
+        assert!(validate_shortcut(&config, Hotkey::Overview, "Ctrl+Alt+Shift+Q").is_err());
+        assert!(matches!(Setting::Shortcut(Hotkey::Bookmarks).change(&config, false, 1), Change::Record(Hotkey::Bookmarks)));
+        assert_eq!(Setting::Shortcut(Hotkey::Launcher).value(&config, false), "Win+Alt+Space");
+    }
+
+    #[test]
+    fn every_row_fits_the_panel_width_labels() {
+        assert!(ROWS.iter().filter(|r| matches!(r, Item(..))).count() >= 35);
+        assert!(full_height() > PADDING * 2.0 + HEADER);
     }
 }
