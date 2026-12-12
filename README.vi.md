@@ -185,6 +185,8 @@ Chạy lại bộ cài sẽ cập nhật wdock và hiện các thiết lập hi�
 
 Để gỡ wdock, vào **Settings > Apps > wdock > Uninstall**, hoặc chạy `%LOCALAPPDATA%\Programs\wdock\uninstall.exe --uninstall`. agent-usage-bar có mục riêng trong Settings > Apps.
 
+**Cập nhật:** khi mở cửa sổ cài đặt, bộ cài hỏi GitHub bản phát hành mới nhất. Nếu bản đó mới hơn bản nằm trong bộ cài, nút **Get wdock x.y.z (newer)** sẽ tải bộ cài mới, kiểm tra với `SHA256SUMS.txt` của bản phát hành rồi chạy nó. Không có mạng thì không hiện gì. Đây là lần gọi mạng duy nhất của bộ cài; bản thân wdock vẫn không gọi mạng, và chạy im lặng `/S` thì không kiểm tra.
+
 Để cài im lặng, chạy `wdock-setup-<version>.exe /S`, có thể thêm `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. Nếu cài im lặng bị lỗi, lý do được ghi vào `%TEMP%\wdock-setup.log`. Trình gỡ cũng nhận cờ `/S`.
 
 Bản phát hành còn có file zip dạng portable gồm `wdock.exe` và các script cài đặt.
