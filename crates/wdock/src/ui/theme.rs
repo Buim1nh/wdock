@@ -34,10 +34,19 @@ impl Theme {
         };
         let accent = accent_color(&appearance.accent, dark);
         let on_accent = if luminance(accent) > 0.6 { rgba(0, 0, 0, 0.9) } else { rgba(255, 255, 255, 1.0) };
+        let mut theme = Self::base(dark, appearance.backdrop, accent, on_accent);
+        if let Some(percent) = appearance.opacity() {
+            theme.acrylic_tint = with_alpha(theme.acrylic_tint, percent);
+            theme.solid_fill.a = (percent / 100.0).max(0.2);
+        }
+        theme
+    }
+
+    fn base(dark: bool, backdrop: Backdrop, accent: D2D1_COLOR_F, on_accent: D2D1_COLOR_F) -> Self {
         if dark {
             Self {
                 dark,
-                backdrop: appearance.backdrop,
+                backdrop,
                 text: rgba(255, 255, 255, 0.92),
                 text_dim: rgba(255, 255, 255, 0.62),
                 accent,
@@ -51,7 +60,7 @@ impl Theme {
         } else {
             Self {
                 dark,
-                backdrop: appearance.backdrop,
+                backdrop,
                 text: rgba(0, 0, 0, 0.88),
                 text_dim: rgba(0, 0, 0, 0.56),
                 accent,
@@ -64,6 +73,12 @@ impl Theme {
             }
         }
     }
+}
+
+/// Replaces the alpha byte of a 0xAABBGGRR tint.
+fn with_alpha(tint: u32, percent: f32) -> u32 {
+    let alpha = (percent.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u32;
+    (alpha << 24) | (tint & 0x00FF_FFFF)
 }
 
 const CLASSIC_DARK: D2D1_COLOR_F = D2D1_COLOR_F { r: 10.0 / 255.0, g: 132.0 / 255.0, b: 1.0, a: 1.0 };
@@ -133,4 +148,22 @@ fn system_uses_light_theme() -> bool {
         )
     };
     status.is_ok() && value != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::config::Appearance;
+
+    #[test]
+    fn opacity_sets_tint_and_solid_alpha() {
+        assert_eq!(with_alpha(0x991E_1C1C, 100.0), 0xFF1E_1C1C);
+        assert_eq!(with_alpha(0x991E_1C1C, 20.0), 0x331E_1C1C);
+        let appearance = Appearance { theme: ThemeMode::Dark, opacity: Some(80.0), ..Appearance::default() };
+        let theme = Theme::resolve(&appearance);
+        assert_eq!(theme.acrylic_tint >> 24, 204);
+        assert!((theme.solid_fill.a - 0.8).abs() < 1e-6);
+        let default = Theme::resolve(&Appearance { theme: ThemeMode::Dark, ..Appearance::default() });
+        assert_eq!(default.acrylic_tint, 0x991E_1C1C);
+    }
 }

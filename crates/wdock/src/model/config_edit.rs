@@ -63,6 +63,28 @@ pub fn set_key(text: &str, section: &str, key: &str, value: &str) -> String {
     lines.join("\n") + "\n"
 }
 
+/// Drops `key` from `[section]` so its default applies; comments stay.
+pub fn remove_key(text: &str, section: &str, key: &str) -> String {
+    let mut current = String::new();
+    let kept: Vec<&str> = text.lines().filter(|line| {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            current = name.trim().to_owned();
+            return true;
+        }
+        !(current == section && !trimmed.starts_with('#')
+            && trimmed.split_once('=').is_some_and(|(k, _)| k.trim() == key))
+    }).collect();
+    kept.join("\n") + "\n"
+}
+
+/// Removes one key from the user's `config.toml`.
+pub fn clear_key(section: &str, key: &str) -> io::Result<()> {
+    let path = config::path();
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(()); };
+    fs::write(&path, remove_key(text.trim_start_matches('\u{feff}'), section, key))
+}
+
 /// Sets one key in the user's `config.toml`, starting from the template if
 /// the file does not exist. Written as UTF-8 without a BOM, which the TOML
 /// parser rejects.
@@ -126,6 +148,15 @@ mod tests {
         assert!(config.island.clipboard_history);
         // Comments from the template survive the edits.
         assert!(text.contains("# \"auto\" follows Windows"));
+    }
+
+    #[test]
+    fn remove_drops_only_that_key() {
+        let text = "[appearance]\n# opacity = 60\nopacity = 40\ntheme = \"dark\"\n[dock]\nopacity = 1\n";
+        let out = remove_key(text, "appearance", "opacity");
+        assert_eq!(get_key(&out, "appearance", "opacity"), None);
+        assert!(out.contains("# opacity = 60") && out.contains("theme = \"dark\""));
+        assert_eq!(get_key(&out, "dock", "opacity").as_deref(), Some("1"));
     }
 
     #[test]

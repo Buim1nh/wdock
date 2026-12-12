@@ -38,6 +38,7 @@ enum Setting {
     Theme,
     Accent,
     Backdrop,
+    Opacity,
     Font,
     WindowsFont,
     WindowsFontRestore,
@@ -110,6 +111,7 @@ const ROWS: &[Row] = &[
     Item(Setting::Theme, "Theme"),
     Item(Setting::Accent, "Accent colour"),
     Item(Setting::Backdrop, "Backdrop"),
+    Item(Setting::Opacity, "Opacity"),
     Item(Setting::Font, "Font"),
     Item(Setting::WindowsFont, "Use font in Windows"),
     Item(Setting::WindowsFontRestore, "Windows default font"),
@@ -185,6 +187,7 @@ fn stepper(setting: Setting, config: &Config) -> Option<(f32, f32, f32, f32, &'s
         Setting::DockSize => (base, 4.0, 16.0, 96.0, " px"),
         Setting::DockHoverSize => (config.dock.hover_icon_size(), 4.0, base, (base * 3.0).min(192.0), " px"),
         Setting::BarHeight => (config.topbar.height, 2.0, 24.0, 48.0, " px"),
+        Setting::Opacity => (config.appearance.opacity().unwrap_or(60.0), 10.0, 20.0, 100.0, "%"),
         Setting::TrayVisible => (config.tray.max_visible as f32, 1.0, 0.0, 24.0, ""),
         Setting::PomodoroWork => (config.island.pomodoro_work as f32, 5.0, 5.0, 90.0, " min"),
         Setting::PomodoroBreak => (config.island.pomodoro_break as f32, 1.0, 1.0, 30.0, " min"),
@@ -260,7 +263,8 @@ impl Setting {
                 return if rules.is_empty() { "Edit file".to_owned() }
                     else { format!("{} always · {} never", rules.always.len(), rules.never.len()) };
             }
-            Self::DockSize | Self::DockHoverSize | Self::BarHeight | Self::TrayVisible
+            Self::Opacity if config.appearance.opacity().is_none() => "−  Auto  +",
+            Self::DockSize | Self::DockHoverSize | Self::BarHeight | Self::TrayVisible | Self::Opacity
             | Self::PomodoroWork | Self::PomodoroBreak => {
                 let (value, _, _, _, unit) = stepper(self, config).unwrap_or_default();
                 return format!("−  {value:.0}{unit}  +");
@@ -342,7 +346,7 @@ impl Setting {
                 };
                 key("dock", "hover_effect", &format!("\"{next}\""))
             }
-            Self::DockSize | Self::DockHoverSize | Self::BarHeight | Self::TrayVisible
+            Self::DockSize | Self::DockHoverSize | Self::BarHeight | Self::TrayVisible | Self::Opacity
             | Self::PomodoroWork | Self::PomodoroBreak => {
                 let (value, step, min, max, _) = stepper(self, config).unwrap_or_default();
                 let next = format!("{:.0}", (value + delta as f32 * step).clamp(min, max));
@@ -350,6 +354,9 @@ impl Setting {
                     Self::DockSize => ("dock", "icon_size"),
                     Self::DockHoverSize => ("dock", "hover_size"),
                     Self::BarHeight => ("topbar", "height"),
+                    Self::Opacity if config.appearance.opacity().is_some_and(|n| n <= min) && delta < 0 =>
+                        return Change::Clear("appearance", "opacity"),
+                    Self::Opacity => ("appearance", "opacity"),
                     Self::TrayVisible => ("tray", "max_visible"),
                     Self::PomodoroWork => ("island", "pomodoro_work"),
                     _ => ("island", "pomodoro_break"),
@@ -422,6 +429,8 @@ fn slider_width(x: f32, left: f32, right: f32) -> f32 {
 
 enum Change {
     Key(&'static str, &'static str, String),
+    /// Removes the key so its default applies again.
+    Clear(&'static str, &'static str),
     Record(Hotkey),
     SignIn(bool),
     OpenFile,
@@ -693,6 +702,14 @@ impl View for SettingsView {
                     false
                 }
             }
+            Change::Clear(section, key) => {
+                if let Err(err) = config_edit::clear_key(section, key) {
+                    log::error!("could not clear {section}.{key}: {err}");
+                    return false;
+                }
+                app::reload_config();
+                false
+            }
             Change::SignIn(on) => {
                 sign_in::set(on);
                 self.sign_in = on;
@@ -848,6 +865,12 @@ mod tests {
     fn steppers_stay_in_range() {
         let mut config = Config::default();
         assert_eq!(Setting::BarHeight.value(&config, false), "−  30 px  +");
+        assert_eq!(Setting::Opacity.value(&config, false), "−  Auto  +");
+        assert!(matches!(Setting::Opacity.change(&config, false, 1),
+            Change::Key("appearance", "opacity", ref v) if v == "70"));
+        config.appearance.opacity = Some(20.0);
+        assert!(matches!(Setting::Opacity.change(&config, false, -1), Change::Clear("appearance", "opacity")));
+        config.appearance.opacity = None;
         assert!(matches!(Setting::PomodoroWork.change(&config, false, 1),
             Change::Key("island", "pomodoro_work", ref v) if v == "30"));
         config.tray.max_visible = 0;
