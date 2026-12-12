@@ -12,6 +12,9 @@ font = "auto"
 # Selection, slider and toggle colour: "system" follows the Windows accent
 # colour, "blue" keeps the classic wdock blue, or give "#RRGGBB".
 accent = "system"
+# How much the bars and panels hide what is behind them, 20 (clear) to 100
+# (opaque). Leave it out for the theme's own (about 60 dark, 53 light).
+# opacity = 60
 
 [performance]
 # "software" renders on the CPU (WARP): ~10 MB, never wakes a discrete GPU.

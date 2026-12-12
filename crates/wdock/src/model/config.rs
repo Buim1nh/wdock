@@ -91,6 +91,15 @@ pub struct Appearance {
     /// "system" follows the Windows accent colour, "blue" is the classic
     /// wdock blue, or a "#RRGGBB" colour.
     pub accent: String,
+    /// Percent of the backdrop tint that covers what is behind, 20-100;
+    /// None keeps the theme's own (60 dark, 53 light).
+    pub opacity: Option<f32>,
+}
+
+impl Appearance {
+    pub fn opacity(&self) -> Option<f32> {
+        self.opacity.filter(|n| n.is_finite()).map(|n| n.clamp(20.0, 100.0))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -250,7 +259,7 @@ pub enum DockWindows {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { theme: ThemeMode::Auto, backdrop: Backdrop::Acrylic, font: "auto".into(), accent: "system".into() }
+        Self { theme: ThemeMode::Auto, backdrop: Backdrop::Acrylic, font: "auto".into(), accent: "system".into(), opacity: None }
     }
 }
 
@@ -376,6 +385,15 @@ mod tests {
     fn template_matches_defaults() {
         let template: Config = toml::from_str(DEFAULT_CONFIG).unwrap();
         assert_eq!(template, Config::default());
+    }
+
+    #[test]
+    fn opacity_is_optional_and_bounded() {
+        assert_eq!(Config::default().appearance.opacity(), None);
+        let config: Config = toml::from_str("[appearance]\nopacity = 5").unwrap();
+        assert_eq!(config.appearance.opacity(), Some(20.0));
+        let config: Config = toml::from_str("[appearance]\nopacity = 85").unwrap();
+        assert_eq!(config.appearance.opacity(), Some(85.0));
     }
 
     #[test]
