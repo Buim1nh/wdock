@@ -409,7 +409,7 @@ fn validate_shortcut(config: &Config, hotkey: Hotkey, text: &str) -> Result<(), 
     let Some(wanted) = shortcuts::parse(text)? else { return Ok(()); };
     let taken = Hotkey::ALL.iter().filter(|other| **other != hotkey)
         .any(|other| shortcuts::parse(other.current(config)).ok().flatten() == Some(wanted));
-    if taken { Err(format!("{text} is already used")) } else { Ok(()) }
+    if taken { Err(format!("{text} is in use")) } else { Ok(()) }
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -557,13 +557,8 @@ impl View for SettingsView {
             text::draw(cx, "\u{E72B}", &icon, back, theme.text);
         }
         text::draw(cx, "wdock settings", &title, rect(back.right + 8.0 * s, PADDING * s, cx.width - pad, (PADDING + HEADER) * s), theme.text);
-        let status = match (&self.notice, self.recording) {
-            (Some(notice), _) => Some(notice.as_str()),
-            (None, Some(_)) => Some("Esc cancels · Del turns off"),
-            (None, None) => (full_height() > self.height).then_some("Scroll"),
-        };
-        if let Some(status) = status {
-            text::draw(cx, status, &value_format, rect(pad, PADDING * s, cx.width - pad, (PADDING + HEADER) * s), theme.text_dim);
+        if self.recording.is_none() && full_height() > self.height {
+            text::draw(cx, "Scroll", &value_format, rect(pad, PADDING * s, cx.width - pad, (PADDING + HEADER) * s), theme.text_dim);
         }
 
         let clip = rect(0.0, (PADDING + HEADER) * s, cx.width, cx.height - PADDING * s);
@@ -593,7 +588,11 @@ impl View for SettingsView {
                 }
             }
             let recording = matches!(setting, Setting::Shortcut(h) if self.recording == Some(h));
-            let value = if recording { "Press keys…".to_owned() } else { setting.value(&self.config, self.sign_in) };
+            let value = match (recording, &self.notice) {
+                (true, Some(notice)) => notice.clone(),
+                (true, None) => "Press keys · Del off".to_owned(),
+                (false, _) => setting.value(&self.config, self.sign_in),
+            };
             let color = if value == "On" || recording { theme.accent } else { theme.text_dim };
             text::draw(cx, &value, &value_format, label_rect, color);
         }
@@ -627,7 +626,10 @@ impl View for SettingsView {
 
     fn wheel(&mut self, _x: f32, _y: f32, delta: i16) -> bool {
         let max = (full_height() - self.height).max(0.0);
-        let next = (self.scroll + if delta > 0 { -(ROW + GAP) } else { ROW + GAP }).clamp(0.0, max);
+        // One row per notch; a fast wheel or touchpad sends several in one message.
+        let rows = (f32::from(delta) / 120.0).round().clamp(-12.0, 12.0);
+        let rows = if rows == 0.0 { f32::from(delta).signum() } else { rows };
+        let next = (self.scroll - rows * (ROW + GAP)).clamp(0.0, max);
         if (next - self.scroll).abs() < f32::EPSILON { return false; }
         self.scroll = next;
         SETTINGS_SCROLL.set(next);
