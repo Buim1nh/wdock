@@ -324,6 +324,17 @@ impl Shell {
         // the ones under a game so their views stop drawing.
         self.fullscreen = None;
         self.update_fullscreen();
+        // The window that looked full screen may be gone by now (a splash or
+        // sign-in window at startup): then nothing above shows the held bars,
+        // and the top bar, unlike the dock and island, never shows itself.
+        if let Some(held) = held.filter(|&held| self.fullscreen != Some(held)) {
+            log::info!("the full-screen app left while the bars were built: showing the held ones");
+            for &(hwnd, on) in &self.bars {
+                if on == held {
+                    bar::suspend(hwnd, false);
+                }
+            }
+        }
         check_appbars_later();
     }
 
