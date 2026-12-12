@@ -4,7 +4,7 @@
 //! Workspaces are Windows' own virtual desktops: windows on other desktops are
 //! cloaked by the shell and therefore not tracked here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -19,6 +19,7 @@ use windows::core::BOOL;
 
 use crate::model::apps::{AppInfo, AppKey, Identity, Pinned};
 use crate::platform::{launch, wininfo};
+use crate::services::{app_lookup, icon_cache};
 
 pub struct TrackedWindow {
     pub hwnd: HWND,
@@ -56,6 +57,8 @@ pub struct WindowModel {
     pinned: Vec<Pinned>,
     windows: Vec<TrackedWindow>,
     apps: HashMap<AppKey, AppInfo>,
+    /// Apps shown with a placeholder while the lookup thread finds their icon.
+    looking_up: HashSet<AppKey>,
     foreground: Option<HWND>,
     clock: u64,
     wic: Option<IWICImagingFactory>,
@@ -112,6 +115,7 @@ impl WindowModel {
             pinned,
             windows: Vec::new(),
             apps: HashMap::new(),
+            looking_up: HashSet::new(),
             foreground: None,
             clock: 0,
             wic: None,
@@ -211,15 +215,66 @@ impl WindowModel {
         let pinned = self.pinned.iter().any(|p| p.matches(&window.identity));
         if !pinned && !self.apps.contains_key(&key) {
             self.clock += 1;
-            let started = std::time::Instant::now();
-            let info = AppInfo::resolve(self.wic.as_ref(), &window.identity, self.icon_px, self.clock);
-            // Runs on the UI thread: a slow icon lookup delays every click meanwhile.
-            if started.elapsed() > std::time::Duration::from_millis(100) {
-                log::warn!("looking up the name and icon of {} took {:?}", window.identity.exe, started.elapsed());
-            }
+            let info = self.app_info(&window.identity, self.clock);
             self.apps.insert(key, info);
         }
         self.windows.push(window);
+    }
+
+    /// The cached name and icon, else a placeholder now and the real ones
+    /// from the lookup thread: this runs on the UI thread, and a first-time
+    /// shell lookup there delayed every click meanwhile.
+    fn app_info(&mut self, identity: &Identity, first_seen: u64) -> AppInfo {
+        let Some(wic) = self.wic.as_ref() else {
+            return AppInfo::placeholder(identity, first_seen);
+        };
+        if let Some(hit) = AppInfo::cached(wic, identity, self.icon_px, first_seen) {
+            return hit;
+        }
+        let key = identity.key();
+        if AppInfo::can_look_up(identity)
+            && (self.looking_up.contains(&key) || app_lookup::request(identity.clone(), self.icon_px))
+        {
+            self.looking_up.insert(key);
+            return AppInfo::placeholder(identity, first_seen);
+        }
+        let started = std::time::Instant::now();
+        let info = AppInfo::resolve(Some(wic), identity, self.icon_px, first_seen);
+        if started.elapsed() > std::time::Duration::from_millis(100) {
+            log::warn!("looking up the name and icon of {} took {:?}", identity.exe, started.elapsed());
+        }
+        info
+    }
+
+    /// Takes answers from the lookup thread. Returns whether a dock entry changed.
+    pub fn apply_lookups(&mut self, found: Vec<app_lookup::Found>) -> bool {
+        let mut changed = false;
+        for found in found {
+            let key = found.identity.key();
+            self.looking_up.remove(&key);
+            if found.icon_px != self.icon_px {
+                // The icon size changed meanwhile; ask again at the new size.
+                if self.apps.get(&key).is_some_and(|a| a.icon.is_none())
+                    && app_lookup::request(found.identity, self.icon_px) {
+                    self.looking_up.insert(key);
+                }
+                continue;
+            }
+            let Some(app) = self.apps.get_mut(&key) else {
+                continue;
+            };
+            let icon = match (&self.wic, found.pixels) {
+                (Some(wic), Some((width, height, pixels))) => icon_cache::bitmap(wic, width, height, &pixels),
+                _ => None,
+            };
+            app.name = found.name;
+            app.launch = found.launch;
+            if icon.is_some() {
+                app.icon = icon;
+            }
+            changed = true;
+        }
+        changed
     }
 
     fn remove(&mut self, hwnd: HWND) -> bool {
@@ -464,7 +519,7 @@ impl WindowModel {
             let key = identity.key();
             if !self.pinned.iter().any(|p| p.matches(&identity)) && !self.apps.contains_key(&key) {
                 self.clock += 1;
-                let info = AppInfo::resolve(self.wic.as_ref(), &identity, self.icon_px, self.clock);
+                let info = self.app_info(&identity, self.clock);
                 self.apps.insert(key, info);
             }
         }
@@ -537,6 +592,35 @@ mod tests {
 
     fn pin(exe: &str) -> Pinned {
         Pinned { target: exe.into(), name: exe.into(), aumid: None, exe: Some(exe.into()), icon: None }
+    }
+
+    #[test]
+    fn lookup_answer_fills_in_the_placeholder() {
+        let code = identity(None, r"c:\apps\code.exe");
+        let mut model = model_with(vec![], &[(1, code.clone(), 1)]);
+        model.looking_up.insert(code.key());
+        let found = app_lookup::Found {
+            identity: code.clone(),
+            icon_px: model.icon_px,
+            name: "Visual Studio Code".into(),
+            launch: "shell:AppsFolder\\code".into(),
+            pixels: None,
+        };
+        assert!(model.apply_lookups(vec![found]));
+        assert!(model.looking_up.is_empty());
+        let entry = &model.entries(None)[0];
+        assert_eq!(model.entry_name(entry), "Visual Studio Code");
+        assert_eq!(model.entry_launch(entry), Some("shell:AppsFolder\\code"));
+    }
+
+    #[test]
+    fn lookup_answer_for_a_closed_app_is_dropped() {
+        let mut model = model_with(vec![], &[]);
+        let gone = identity(None, r"c:\apps\gone.exe");
+        model.looking_up.insert(gone.key());
+        let found = app_lookup::Found { identity: gone, icon_px: model.icon_px, name: "Gone".into(), launch: String::new(), pixels: None };
+        assert!(!model.apply_lookups(vec![found]));
+        assert!(model.looking_up.is_empty());
     }
 
     #[test]
