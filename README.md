@@ -189,6 +189,8 @@ Running the setup again updates wdock and shows your current settings, so you ca
 
 To remove wdock, use **Settings > Apps > wdock > Uninstall**, or run `%LOCALAPPDATA%\Programs\wdock\uninstall.exe --uninstall`. agent-usage-bar has its own entry in Settings > Apps.
 
+**Updates:** when the setup window opens it asks GitHub for the latest release. If that is newer than the version inside the setup, a **Get wdock x.y.z (newer)** button downloads the newer setup, checks it against the release's `SHA256SUMS.txt` and runs it. Offline, nothing is shown. This is the setup's only network call; wdock itself still makes none, and a silent `/S` run does not check.
+
 For a silent install, run `wdock-setup-<version>.exe /S`, optionally with `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. A silent run that fails writes the reason to `%TEMP%\wdock-setup.log`. The uninstallers take `/S` too.
 
 The release also has a portable zip with `wdock.exe` and the install scripts.
