@@ -4,7 +4,7 @@
 //! Workspaces are Windows' own virtual desktops: windows on other desktops are
 //! cloaked by the shell and therefore not tracked here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -19,6 +19,7 @@ use windows::core::BOOL;
 
 use crate::model::apps::{AppInfo, AppKey, Identity, Pinned};
 use crate::platform::{launch, wininfo};
+use crate::services::{app_lookup, icon_cache};
 
 pub struct TrackedWindow {
     pub hwnd: HWND,
@@ -26,6 +27,8 @@ pub struct TrackedWindow {
     pub monitor: HMONITOR,
     pub last_active: u64,
     pub flashing: bool,
+    /// Unread count the app shows in its title, as in "(3) Inbox".
+    pub badge: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub struct Entry {
     /// Owns the foreground window.
     pub active: bool,
     pub flashing: bool,
+    /// The largest unread count among its windows.
+    pub badge: Option<u32>,
 }
 
 impl Entry {
@@ -56,6 +61,8 @@ pub struct WindowModel {
     pinned: Vec<Pinned>,
     windows: Vec<TrackedWindow>,
     apps: HashMap<AppKey, AppInfo>,
+    /// Apps shown with a placeholder while the lookup thread finds their icon.
+    looking_up: HashSet<AppKey>,
     foreground: Option<HWND>,
     clock: u64,
     wic: Option<IWICImagingFactory>,
@@ -112,6 +119,7 @@ impl WindowModel {
             pinned,
             windows: Vec::new(),
             apps: HashMap::new(),
+            looking_up: HashSet::new(),
             foreground: None,
             clock: 0,
             wic: None,
@@ -192,14 +200,18 @@ impl WindowModel {
         match (self.index(hwnd), wanted) {
             (Some(i), true) => {
                 let monitor = wininfo::monitor(hwnd);
-                std::mem::replace(&mut self.windows[i].monitor, monitor) != monitor
+                let badge = badge_of(&wininfo::title(hwnd));
+                let window = &mut self.windows[i];
+                (std::mem::replace(&mut window.monitor, monitor) != monitor)
+                    | (std::mem::replace(&mut window.badge, badge) != badge)
             }
             (Some(_), false) => self.remove(hwnd),
             (None, true) => {
                 let identity = Identity::of_window(hwnd);
                 log::debug!("track {:?} \"{}\" {:?}", hwnd.0, wininfo::title(hwnd), identity);
                 let monitor = wininfo::monitor(hwnd);
-                self.insert(TrackedWindow { hwnd, identity, monitor, last_active: 0, flashing: false });
+                let badge = badge_of(&wininfo::title(hwnd));
+                self.insert(TrackedWindow { hwnd, identity, monitor, last_active: 0, flashing: false, badge });
                 true
             }
             (None, false) => false,
@@ -211,15 +223,66 @@ impl WindowModel {
         let pinned = self.pinned.iter().any(|p| p.matches(&window.identity));
         if !pinned && !self.apps.contains_key(&key) {
             self.clock += 1;
-            let started = std::time::Instant::now();
-            let info = AppInfo::resolve(self.wic.as_ref(), &window.identity, self.icon_px, self.clock);
-            // Runs on the UI thread: a slow icon lookup delays every click meanwhile.
-            if started.elapsed() > std::time::Duration::from_millis(100) {
-                log::warn!("looking up the name and icon of {} took {:?}", window.identity.exe, started.elapsed());
-            }
+            let info = self.app_info(&window.identity, self.clock);
             self.apps.insert(key, info);
         }
         self.windows.push(window);
+    }
+
+    /// The cached name and icon, else a placeholder now and the real ones
+    /// from the lookup thread: this runs on the UI thread, and a first-time
+    /// shell lookup there delayed every click meanwhile.
+    fn app_info(&mut self, identity: &Identity, first_seen: u64) -> AppInfo {
+        let Some(wic) = self.wic.as_ref() else {
+            return AppInfo::placeholder(identity, first_seen);
+        };
+        if let Some(hit) = AppInfo::cached(wic, identity, self.icon_px, first_seen) {
+            return hit;
+        }
+        let key = identity.key();
+        if AppInfo::can_look_up(identity)
+            && (self.looking_up.contains(&key) || app_lookup::request(identity.clone(), self.icon_px))
+        {
+            self.looking_up.insert(key);
+            return AppInfo::placeholder(identity, first_seen);
+        }
+        let started = std::time::Instant::now();
+        let info = AppInfo::resolve(Some(wic), identity, self.icon_px, first_seen);
+        if started.elapsed() > std::time::Duration::from_millis(100) {
+            log::warn!("looking up the name and icon of {} took {:?}", identity.exe, started.elapsed());
+        }
+        info
+    }
+
+    /// Takes answers from the lookup thread. Returns whether a dock entry changed.
+    pub fn apply_lookups(&mut self, found: Vec<app_lookup::Found>) -> bool {
+        let mut changed = false;
+        for found in found {
+            let key = found.identity.key();
+            self.looking_up.remove(&key);
+            if found.icon_px != self.icon_px {
+                // The icon size changed meanwhile; ask again at the new size.
+                if self.apps.get(&key).is_some_and(|a| a.icon.is_none())
+                    && app_lookup::request(found.identity, self.icon_px) {
+                    self.looking_up.insert(key);
+                }
+                continue;
+            }
+            let Some(app) = self.apps.get_mut(&key) else {
+                continue;
+            };
+            let icon = match (&self.wic, found.pixels) {
+                (Some(wic), Some((width, height, pixels))) => icon_cache::bitmap(wic, width, height, &pixels),
+                _ => None,
+            };
+            app.name = found.name;
+            app.launch = found.launch;
+            if icon.is_some() {
+                app.icon = icon;
+            }
+            changed = true;
+        }
+        changed
     }
 
     fn remove(&mut self, hwnd: HWND) -> bool {
@@ -264,7 +327,7 @@ impl WindowModel {
     /// Dock entries, optionally limited to windows on one monitor. Pinned apps
     /// are always present; other apps follow in the order they first appeared.
     pub fn entries(&self, monitor: Option<HMONITOR>) -> Vec<Entry> {
-        let empty = |source| Entry { source, windows: Vec::new(), recent: None, active: false, flashing: false };
+        let empty = |source| Entry { source, windows: Vec::new(), recent: None, active: false, flashing: false, badge: None };
         let mut pinned: Vec<Entry> = (0..self.pinned.len()).map(|i| empty(EntrySource::Pinned(i))).collect();
         let mut running: Vec<Entry> = Vec::new();
 
@@ -290,6 +353,7 @@ impl WindowModel {
             };
             entry.windows.push(window.hwnd);
             entry.flashing |= window.flashing;
+            entry.badge = entry.badge.max(window.badge);
             entry.active |= self.foreground == Some(window.hwnd);
         }
 
@@ -464,7 +528,7 @@ impl WindowModel {
             let key = identity.key();
             if !self.pinned.iter().any(|p| p.matches(&identity)) && !self.apps.contains_key(&key) {
                 self.clock += 1;
-                let info = AppInfo::resolve(self.wic.as_ref(), &identity, self.icon_px, self.clock);
+                let info = self.app_info(&identity, self.clock);
                 self.apps.insert(key, info);
             }
         }
@@ -495,6 +559,28 @@ impl WindowModel {
         let targets: Vec<String> = self.pinned.iter().map(|p| p.target.clone()).collect();
         crate::model::pins::save(&targets);
     }
+}
+
+/// The unread count an app puts at the start of its title: "(3) Inbox",
+/// "[12] Chat", "(99+) Messenger". Browsers, mail and chat apps do this
+/// (Windows has no API to read the taskbar's own badges).
+pub fn badge_of(title: &str) -> Option<u32> {
+    let title = title.trim_start();
+    let close = match title.chars().next()? {
+        '(' => ')',
+        '[' => ']',
+        _ => return None,
+    };
+    let (inner, rest) = title[1..].split_once(close)?;
+    // A bare number in brackets followed by more title, not "(1)" alone.
+    if rest.trim().is_empty() {
+        return None;
+    }
+    let digits = inner.strip_suffix('+').unwrap_or(inner);
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u32>().ok().filter(|&n| n > 0)
 }
 
 unsafe extern "system" fn collect(hwnd: HWND, data: windows::Win32::Foundation::LPARAM) -> BOOL {
@@ -530,6 +616,7 @@ mod tests {
                 monitor: HMONITOR::default(),
                 last_active: *last_active,
                 flashing: false,
+                badge: None,
             });
         }
         model
@@ -537,6 +624,58 @@ mod tests {
 
     fn pin(exe: &str) -> Pinned {
         Pinned { target: exe.into(), name: exe.into(), aumid: None, exe: Some(exe.into()), icon: None }
+    }
+
+    #[test]
+    fn lookup_answer_fills_in_the_placeholder() {
+        let code = identity(None, r"c:\apps\code.exe");
+        let mut model = model_with(vec![], &[(1, code.clone(), 1)]);
+        model.looking_up.insert(code.key());
+        let found = app_lookup::Found {
+            identity: code.clone(),
+            icon_px: model.icon_px,
+            name: "Visual Studio Code".into(),
+            launch: "shell:AppsFolder\\code".into(),
+            pixels: None,
+        };
+        assert!(model.apply_lookups(vec![found]));
+        assert!(model.looking_up.is_empty());
+        let entry = &model.entries(None)[0];
+        assert_eq!(model.entry_name(entry), "Visual Studio Code");
+        assert_eq!(model.entry_launch(entry), Some("shell:AppsFolder\\code"));
+    }
+
+    #[test]
+    fn lookup_answer_for_a_closed_app_is_dropped() {
+        let mut model = model_with(vec![], &[]);
+        let gone = identity(None, r"c:\apps\gone.exe");
+        model.looking_up.insert(gone.key());
+        let found = app_lookup::Found { identity: gone, icon_px: model.icon_px, name: "Gone".into(), launch: String::new(), pixels: None };
+        assert!(!model.apply_lookups(vec![found]));
+        assert!(model.looking_up.is_empty());
+    }
+
+    #[test]
+    fn badges_from_titles() {
+        assert_eq!(badge_of("(3) Inbox - Gmail"), Some(3));
+        assert_eq!(badge_of("[12] Chat"), Some(12));
+        assert_eq!(badge_of("(99+) Messenger"), Some(99));
+        assert_eq!(badge_of("Inbox (3)"), None, "only a leading count");
+        assert_eq!(badge_of("(0) Inbox"), None);
+        assert_eq!(badge_of("(1)"), None, "nothing after it");
+        assert_eq!(badge_of("(beta) App"), None);
+        assert_eq!(badge_of("(2024) Report"), None, "a year, not a count");
+        assert_eq!(badge_of("(120) Feed"), Some(120));
+        assert_eq!(badge_of(""), None);
+    }
+
+    #[test]
+    fn entry_badge_is_the_largest_of_its_windows() {
+        let mail = identity(None, "mail.exe");
+        let mut model = model_with(vec![], &[(1, mail.clone(), 1), (2, mail, 2)]);
+        model.windows[0].badge = Some(2);
+        model.windows[1].badge = Some(5);
+        assert_eq!(model.entries(None)[0].badge, Some(5));
     }
 
     #[test]
@@ -580,7 +719,7 @@ mod tests {
     fn monitor_windows_are_most_recent_first() {
         let mut model = model_with(vec![], &[(1, identity(None, "a.exe"), 1), (2, identity(None, "b.exe"), 3)]);
         model.windows.push(TrackedWindow {
-            hwnd: hwnd(3), identity: identity(None, "c.exe"), monitor: HMONITOR(7 as *mut _), last_active: 9, flashing: false,
+            hwnd: hwnd(3), identity: identity(None, "c.exe"), monitor: HMONITOR(7 as *mut _), last_active: 9, flashing: false, badge: None,
         });
         assert_eq!(model.monitor_windows(HMONITOR::default()), vec![hwnd(2), hwnd(1)]);
         assert!(model.contains(hwnd(3)) && !model.contains(hwnd(4)));

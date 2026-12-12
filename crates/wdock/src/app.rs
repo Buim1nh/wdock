@@ -85,6 +85,8 @@ const WM_APP_LYRICS: u32 = WM_APP + 26;
 pub const WM_APP_RELOAD: u32 = WM_APP + 28;
 /// config.toml changed on disk (an editor, the setup, or the settings panel).
 const WM_APP_CONFIG_FILE: u32 = WM_APP + 40;
+/// The lookup thread found the name and icon of a newly seen app.
+const WM_APP_LOOKUP: u32 = WM_APP + 41;
 /// The pointer reached the bottom edge of another monitor (dock follow mode);
 /// lParam is that monitor.
 const WM_APP_DOCK_FOLLOW: u32 = WM_APP + 42;
@@ -137,6 +139,11 @@ fn post_main(msg: u32) {
 /// Repaints every bar and popup after a model change made outside WinEvents.
 pub fn notify_model() {
     post_main(WM_APP_NOTIFY);
+}
+
+/// Called from the lookup thread when an app's name and icon are ready.
+pub fn notify_app_lookup() {
+    post_main(WM_APP_LOOKUP);
 }
 
 /// Repaint island views when externally supplied lyrics or background change.
@@ -328,6 +335,17 @@ impl Shell {
         // the ones under a game so their views stop drawing.
         self.fullscreen = None;
         self.update_fullscreen();
+        // The window that looked full screen may be gone by now (a splash or
+        // sign-in window at startup): then nothing above shows the held bars,
+        // and the top bar, unlike the dock and island, never shows itself.
+        if let Some(held) = held.filter(|&held| self.fullscreen != Some(held)) {
+            log::info!("the full-screen app left while the bars were built: showing the held ones");
+            for &(hwnd, on) in &self.bars {
+                if on == held {
+                    bar::suspend(hwnd, false);
+                }
+            }
+        }
         self.create_dock_triggers(&monitors);
         check_appbars_later();
     }
@@ -779,6 +797,19 @@ fn register_shortcuts(hwnd: HWND, config: &ShortcutsConfig) {
     SHORTCUTS.set(Some(config.clone()));
 }
 
+/// Frees the configurable shortcuts while the settings panel records a new
+/// one, so pressing the current combination reaches the panel.
+pub fn pause_shortcuts() {
+    for id in CONFIGURABLE_HOTKEYS {
+        let _ = unsafe { UnregisterHotKey(Some(main_hwnd()), id) };
+    }
+    SHORTCUTS.set(None);
+}
+
+pub fn resume_shortcuts() {
+    register_shortcuts(main_hwnd(), &config::load().shortcuts);
+}
+
 fn unregister_hotkeys(hwnd: HWND) {
     for id in [HOTKEY_EMERGENCY_EXIT].into_iter().chain(CONFIGURABLE_HOTKEYS) {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
@@ -917,6 +948,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             LRESULT(0)
         }
+        WM_APP_LOOKUP => {
+            let found = crate::services::app_lookup::take();
+            if !found.is_empty() {
+                with_shell(|shell| {
+                    if shell.model.borrow_mut().apply_lookups(found) {
+                        shell.notify_bars();
+                    }
+                });
+            }
+            LRESULT(0)
+        }
         WM_APP_DOCK_FOLLOW => {
             let target = HMONITOR(lparam.0 as *mut _);
             with_shell(|shell| shell.move_dock(target));
@@ -964,7 +1006,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_POWERBROADCAST => {
             if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC {
-                services::refresh_displays();
+                // DDC/CI probing talks to the monitors; a game resumed in
+                // full screen may be switching their mode. Probe once it leaves.
+                with_shell(|shell| {
+                    if shell.fullscreen.is_some() || wininfo::is_fullscreen_app(unsafe { GetForegroundWindow() }) {
+                        log::info!("resumed under a full-screen app: display refresh deferred");
+                        shell.deferred_rebuild = true;
+                    } else {
+                        services::refresh_displays();
+                    }
+                });
             }
             let saver_changed = wparam.0 as u32 == PBT_POWERSETTINGCHANGE && services::power::power_setting_changed(lparam);
             if saver_changed || ((wparam.0 as u32 == PBT_POWERSETTINGCHANGE || wparam.0 as u32 == PBT_APMPOWERSTATUSCHANGE)
@@ -978,6 +1029,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 HOTKEY_EMERGENCY_EXIT => {
                     log::info!("emergency exit hotkey pressed");
                     let _ = unsafe { DestroyWindow(hwnd) };
+                }
+                // A popup over a game in exclusive full screen takes it out
+                // of full screen and minimizes it, like the bars used to.
+                id @ (HOTKEY_LAUNCHER | HOTKEY_CLIPBOARD | HOTKEY_BOOKMARKS) if wininfo::exclusive_fullscreen() => {
+                    log::info!("shortcut {id} ignored: a game holds exclusive full screen");
                 }
                 HOTKEY_LAUNCHER => open_launcher(hwnd),
                 HOTKEY_OVERVIEW if !popup::game_mode() => popup::toggle_overview(),

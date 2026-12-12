@@ -83,6 +83,7 @@ All screenshots are 1920×1080.
 - Live window previews on hover.
 - Drag to reorder or pin, and a right-click menu. **Force quit** ends the app and every process it started, for apps that keep running in the tray after their window closes.
 - Middle-click an icon for a new window; scroll over an icon to step through that app's windows.
+- **Unread badges:** a red count on the icon when an app puts one at the start of its window title, as browsers, mail and chat apps do ("(3) Inbox"). Windows offers no way to read the taskbar's own badges.
 - An app launched from the dock bounces until its window appears.
 - Smart auto-hide: the dock slides away while a window overlaps it and comes back at the bottom edge.
 
@@ -122,9 +123,11 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
   - **Calculates:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter copies the result.
   - **Converts units and bases:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Length, mass, time, data, volume, speed, area and temperature.
   - **Switches to open windows** whose title or app name matches.
+  - **Finds files and folders** by name in recent items and your Desktop, Downloads, Documents, Pictures, Videos and Music (three folder levels deep). The list is made when the launcher opens and freed when it closes; nothing indexes in the background.
   - **Opens what you type:** a URL (`github.com`, `localhost:3000`) or a path (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
   - **Runs commands** like Win+R: `> ping 1.1.1.1 -t`.
   - Offers a **web search** for anything typed, as the last result. Only your browser goes online; wdock itself makes no network calls.
+  - Ctrl+A selects what you typed, Ctrl+C copies it, Ctrl+V pastes. About 80 Settings pages are searchable by name (Volume mixer, Startup apps, HDR, Printers, Proxy and more).
 - **Overview** of the current Windows desktop's windows. Click a desktop number to switch; drag an overview window to a desktop to move it.
 
 ### Tray icons
@@ -189,6 +192,8 @@ Running the setup again updates wdock and shows your current settings, so you ca
 
 To remove wdock, use **Settings > Apps > wdock > Uninstall**, or run `%LOCALAPPDATA%\Programs\wdock\uninstall.exe --uninstall`. agent-usage-bar has its own entry in Settings > Apps.
 
+**Updates:** when the setup window opens it asks GitHub for the latest release. If that is newer than the version inside the setup, a **Get wdock x.y.z (newer)** button downloads the newer setup, checks it against the release's `SHA256SUMS.txt` and runs it. Offline, nothing is shown. This is the setup's only network call; wdock itself still makes none, and a silent `/S` run does not check.
+
 For a silent install, run `wdock-setup-<version>.exe /S`, optionally with `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. A silent run that fails writes the reason to `%TEMP%\wdock-setup.log`. The uninstallers take `/S` too.
 
 The release also has a portable zip with `wdock.exe` and the install scripts.
@@ -240,20 +245,20 @@ Quit wdock before installing over a running copy.
 | Win+Ctrl+Left / Right | Previous / next virtual desktop (Windows' own shortcut) |
 | Ctrl+Alt+Shift+Q | Quit wdock and bring explorer's taskbar back |
 
-Change or turn off the first four in the `[shortcuts]` section of `config.toml` (for example `overview = "Ctrl+Alt+Tab"`, or `""` to turn it off); the change applies when the file is saved. If another app already owns a shortcut, wdock logs it and skips it; everything stays reachable from the top bar and the launcher. Overview, clipboard and bookmarks do not open while a full-screen app is in front.
+Change or turn off the first four in the `[shortcuts]` section of `config.toml` (for example `overview = "Ctrl+Alt+Tab"`, or `""` to turn it off); the change applies when the file is saved. If another app already owns a shortcut, wdock logs it and skips it; everything stays reachable from the top bar and the launcher. Overview does not open while a full-screen app is in front; the launcher, clipboard and bookmarks do not open while a game holds exclusive full screen (opening one would minimize it).
 
 ## Settings
 
-Changing options does not need the setup again. Click the status icons in the top bar, then **wdock settings**. The panel changes:
+Changing options does not need the setup again. Click the status icons in the top bar, then **wdock settings**. The panel is grouped like `config.toml` and changes:
 
-- theme, backdrop, font (and **Use font in Windows** / **Windows default font**), top bar on all monitors or only the primary one
-- dock auto-hide, hover effect (magnify or glass), icon size and hover size
-- Dynamic Island on/off, style (Island or Notch) and notch width, animated equalizer, lyrics background motion, file shelf and tab order; opt-in text clipboard history in RAM
+- **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop and its opacity, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
+- **Top bar:** all monitors or only the primary one, height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
+- **Dock:** which monitors, which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
+- **Dynamic Island:** on/off, style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
+- **Shortcuts:** click a row, then press the new combination (it needs Win, Ctrl or Alt). **Esc** cancels and **Del** turns the shortcut off. A combination already used by another wdock shortcut is refused. Only keys sent to the open panel are read; there is still no keyboard hook.
 - start at sign-in (a per-user scheduled task named `wdock`, the same one the setup creates)
 
-Each change is saved to `config.toml` (comments and other keys are kept) and applies at once. **Open config file** opens the file in your default editor for the other keys.
-
-Keys that are not in the panel (for example `[topbar] height`) can be edited in the file; they apply as soon as it is saved.
+Each change is saved to `config.toml` (comments and other keys are kept) and applies at once. **Open config file**, or the **Game mode apps** row, opens the file in your default editor for the rest: lists such as `[game_mode]`, `[tray] overflow` and `[dock] pinned`, and custom date, time or accent values.
 
 ## Configuration
 
@@ -264,7 +269,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 
 | Section | Main settings |
 |---|---|
-| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"` |
+| `[appearance]` | `theme` = `"auto"`, `"dark"` or `"light"`; `backdrop` = `"acrylic"` or `"solid"`; `font` = `"auto"` (SF Pro when installed, else Segoe UI Variable) or any installed family; `accent` = `"system"` (Windows accent colour), `"blue"` or `"#RRGGBB"`; optional `opacity` (20–100) for how much the backdrop covers what is behind |
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"` or `"primary"`), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |

@@ -5,11 +5,14 @@
 //!
 //! Besides apps it answers calculations and unit conversions (Enter copies),
 //! switches to open windows, opens typed URLs and paths, runs "> command"
-//! lines like Win+R, and offers a web search for anything typed.
+//! lines like Win+R, finds files in the user's folders and recent items,
+//! and offers a web search for anything typed. Ctrl+A selects the query,
+//! Ctrl+C copies it, Ctrl+V pastes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -27,7 +30,7 @@ use crate::model::windows::WindowModel;
 use crate::model::{calc, quick};
 use crate::platform::{clipboard, launch, wininfo};
 use crate::platform::session::{self, SessionAction};
-use crate::services::apps_index;
+use crate::services::{apps_index, file_index};
 use crate::ui::backdrop::DWM_CORNER_RADIUS;
 use crate::ui::bar::{self, Button, PaintCx, View};
 use crate::ui::gfx::{rect, rounded};
@@ -43,8 +46,14 @@ const ICON: f32 = 24.0;
 const MAX_RESULTS: usize = 8;
 /// Open windows listed at most, below the apps.
 const MAX_WINDOWS: usize = 3;
+/// Files listed at most, below apps and windows.
+const MAX_FILES: usize = 3;
 const TIMER_CARET: usize = 1;
 const CARET_MS: u32 = 530;
+/// The file listing finished: search again.
+const CMD_FILES: usize = 1;
+/// The clipboard text for Ctrl+V arrived.
+const CMD_PASTE: usize = 2;
 
 pub struct LauncherView {
     hwnd: HWND,
@@ -58,6 +67,9 @@ pub struct LauncherView {
     armed: Option<SessionAction>,
     bitmaps: HashMap<String, ID2D1Bitmap1>,
     model: Option<Rc<RefCell<WindowModel>>>,
+    /// Ctrl+A: the next key replaces the whole query.
+    select_all: bool,
+    paste: Arc<Mutex<Option<String>>>,
 }
 
 impl LauncherView {
@@ -74,12 +86,19 @@ impl LauncherView {
             armed: None,
             bitmaps: HashMap::new(),
             model,
+            select_all: false,
+            paste: Arc::new(Mutex::new(None)),
         };
         view.update_results();
         view
     }
 
     fn update_results(&mut self) {
+        self.search(false);
+    }
+
+    /// `keep` holds the selection on the same row (late results arriving).
+    fn search(&mut self, keep: bool) {
         let query = self.query.trim().to_owned();
         let mut results = Vec::new();
         if let Some((program, args)) = quick::command(&query) {
@@ -96,16 +115,32 @@ impl LauncherView {
             let windows = self.matching_windows(&query);
             let web = !query.is_empty();
             let room = MAX_RESULTS.saturating_sub(results.len() + windows.len() + usize::from(web));
-            results.extend(apps_index::find(&query, room));
+            let apps = apps_index::find(&query, room);
+            let room = room.saturating_sub(apps.len()).min(MAX_FILES);
+            results.extend(apps);
             results.extend(windows);
+            results.extend(file_index::find(&query, room));
             if web {
                 results.push(Candidate { name: format!("Search the web for \u{201C}{query}\u{201D}"), target: Target::Web(quick::web_search(&query)) });
             }
         }
+        let previous = keep.then(|| self.results.get(self.selected).cloned()).flatten();
         self.results = results;
-        self.selected = 0;
+        self.selected = previous.and_then(|p| self.results.iter().position(|c| *c == p)).unwrap_or(0);
         self.hot = None;
         self.armed = None;
+    }
+
+    fn paste_clipboard(&mut self) {
+        let slot = Arc::downgrade(&self.paste);
+        let hwnd = self.hwnd.0 as usize;
+        clipboard::read_text_async(move |text| {
+            let (Some(slot), Some(text)) = (slot.upgrade(), text) else { return };
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(text);
+            }
+            bar::post_command(HWND(hwnd as *mut _), CMD_PASTE);
+        });
     }
 
     /// Open windows whose title or app name matches well (a substring or better).
@@ -168,7 +203,7 @@ impl LauncherView {
         }
         bar::close(self.hwnd);
         match &candidate.target {
-            Target::App(target) | Target::Setting(target) | Target::Open(target) | Target::Web(target) => launch::open(target),
+            Target::App(target) | Target::Setting(target) | Target::Open(target) | Target::Web(target) | Target::File(target, _) => launch::open(target),
             Target::Run(program, args) => launch::run(program, args),
             Target::Window(hwnd) => {
                 if let Some(model) = &self.model {
@@ -206,12 +241,31 @@ impl LauncherView {
             Target::Open(_) => "Open".into(),
             Target::Run(..) => "Run command".into(),
             Target::Web(_) => "Google".into(),
+            Target::File(path, folder) => {
+                let kind = if *folder { "Folder" } else { "File" };
+                let place = file_place(path);
+                if place.is_empty() { kind.into() } else { format!("{kind} \u{b7} {place}") }
+            }
         }
     }
 
     fn restart_caret(&mut self) {
         self.caret = true;
         unsafe { SetTimer(Some(self.hwnd), TIMER_CARET, CARET_MS, None) };
+    }
+}
+
+/// Where a file result lives, shortened: the folder under the profile
+/// ("Documents\\Reports"), or "Recent" for a recent item.
+fn file_place(path: &str) -> String {
+    let parent = std::path::Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if parent.to_lowercase().ends_with(r"\microsoft\windows\recent") {
+        return "Recent".into();
+    }
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    match parent.get(..profile.len()) {
+        Some(head) if !profile.is_empty() && head.eq_ignore_ascii_case(&profile) => parent[profile.len()..].trim_start_matches('\\').to_owned(),
+        _ => parent,
     }
 }
 
@@ -229,6 +283,33 @@ impl View for LauncherView {
     fn attach(&mut self, hwnd: HWND) {
         self.hwnd = hwnd;
         self.restart_caret();
+        let target = hwnd.0 as usize;
+        file_index::refresh(move || bar::post_command(HWND(target as *mut _), CMD_FILES));
+    }
+
+    fn destroy(&mut self) {
+        file_index::release();
+    }
+
+    fn command(&mut self, id: usize) -> bool {
+        match id {
+            CMD_FILES if !self.query.trim().is_empty() => {
+                self.search(true);
+                true
+            }
+            CMD_PASTE => {
+                let Some(text) = self.paste.lock().ok().and_then(|mut slot| slot.take()) else { return false };
+                if std::mem::take(&mut self.select_all) {
+                    self.query.clear();
+                }
+                // One line: a pasted paragraph becomes a search, not several commands.
+                self.query.extend(text.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).take(1024));
+                self.update_results();
+                self.restart_caret();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Centred horizontally, a fifth of the way down the monitor.
@@ -274,11 +355,18 @@ impl View for LauncherView {
         text::draw(cx, glyphs::SEARCH, &search_icon, glyph_rect, theme.text_dim);
         let text_rect = rect(glyph_rect.right, field_rect.top, field_rect.right - 12.0 * s, field_rect.bottom);
         if self.query.is_empty() {
-            text::draw(cx, "Search apps, windows, or calculate", &field, text_rect, theme.text_dim);
+            text::draw(cx, "Search apps, files, windows, or calculate", &field, text_rect, theme.text_dim);
         } else {
+            if self.select_all {
+                let (typed, _) = text::measure(&cx.gfx.dwrite, &self.query, &field, f32::MAX);
+                let mut tint = theme.accent;
+                tint.a = if theme.dark { 0.45 } else { 0.30 };
+                let width = typed.min(text_rect.right - text_rect.left);
+                fill(rect(text_rect.left - 1.0 * s, field_rect.top + 13.0 * s, text_rect.left + width + 1.0 * s, field_rect.bottom - 13.0 * s), 3.0 * s, tint);
+            }
             text::draw(cx, &self.query, &field, text_rect, theme.text);
         }
-        if self.caret {
+        if self.caret && !self.select_all {
             let (typed, _) = text::measure(&cx.gfx.dwrite, &self.query, &field, f32::MAX);
             let x = (text_rect.left + typed + 1.0 * s).round();
             let caret = rect(x, field_rect.top + 15.0 * s, x + s.max(1.0), field_rect.bottom - 15.0 * s);
@@ -352,6 +440,7 @@ impl View for LauncherView {
                 }
                 Target::Run(..) => text::draw(cx, "\u{E756}", &icon, icon_rect, fg),
                 Target::Web(_) => text::draw(cx, glyphs::SEARCH, &icon, icon_rect, fg),
+                Target::File(_, folder) => text::draw(cx, if *folder { "\u{E8B7}" } else { "\u{E8A5}" }, &icon, icon_rect, fg),
             }
 
             let text_left = icon_rect.right + 12.0 * s;
@@ -371,6 +460,25 @@ impl View for LauncherView {
                 self.activate(self.selected);
                 return true;
             }
+            // Ctrl+A
+            '\u{1}' => {
+                self.select_all = !self.query.is_empty();
+                return true;
+            }
+            // Ctrl+C copies the query when it is selected.
+            '\u{3}' => {
+                if self.select_all
+                    && let Err(err) = clipboard::write_text(self.hwnd, &self.query) {
+                        log::warn!("could not copy the query: {err}");
+                    }
+                return false;
+            }
+            // Ctrl+V
+            '\u{16}' => {
+                self.paste_clipboard();
+                return false;
+            }
+            '\u{8}' | '\u{7f}' if std::mem::take(&mut self.select_all) => self.query.clear(),
             '\u{8}' => {
                 self.query.pop();
             }
@@ -387,7 +495,12 @@ impl View for LauncherView {
                 return true;
             }
             c if c.is_control() => return false,
-            c => self.query.push(c),
+            c => {
+                if std::mem::take(&mut self.select_all) {
+                    self.query.clear();
+                }
+                self.query.push(c);
+            }
         }
         self.update_results();
         self.restart_caret();

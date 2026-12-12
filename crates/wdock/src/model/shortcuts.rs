@@ -52,6 +52,32 @@ pub fn parse(text: &str) -> Result<Option<Shortcut>, String> {
     Ok(Some(Shortcut { modifiers, vk }))
 }
 
+/// The text `parse` reads back for a pressed combination, or `None` for a key
+/// a shortcut cannot use (a lone modifier, an unnamed key).
+pub fn format(modifiers: u32, vk: u32) -> Option<String> {
+    let name = match vk {
+        0x30..=0x39 | 0x41..=0x5A => char::from_u32(vk)?.to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        _ => {
+            const NAMED: [(u32, &str); 22] = [
+                (0x20, "Space"), (0x09, "Tab"), (0x0D, "Enter"), (0x1B, "Esc"), (0x08, "Backspace"),
+                (0x2E, "Delete"), (0x2D, "Insert"), (0x24, "Home"), (0x23, "End"), (0x21, "PageUp"),
+                (0x22, "PageDown"), (0x25, "Left"), (0x26, "Up"), (0x27, "Right"), (0x28, "Down"),
+                (0xC0, "`"), (0xBD, "-"), (0xBB, "="), (0xBC, ","), (0xBE, "."), (0xBF, "/"), (0xBA, ";"),
+            ];
+            NAMED.iter().find(|(code, _)| *code == vk)?.1.to_owned()
+        }
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for (bit, label) in [(MOD_WIN, "Win"), (MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Shift")] {
+        if modifiers & bit != 0 {
+            parts.push(label);
+        }
+    }
+    parts.push(&name);
+    Some(parts.join("+"))
+}
+
 fn key(name: &str) -> Option<u32> {
     let bytes = name.as_bytes();
     if let [b] = bytes
@@ -92,6 +118,15 @@ fn key(name: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_round_trips_through_parse() {
+        for text in ["Win+Alt+O", "Ctrl+Shift+F5", "Win+Alt+Space", "Ctrl+Alt+`"] {
+            let shortcut = parse(text).unwrap().unwrap();
+            assert_eq!(format(shortcut.modifiers, shortcut.vk).as_deref(), Some(text));
+        }
+        assert_eq!(format(MOD_ALT, 0x12), None);
+    }
 
     #[test]
     fn parses_common_shortcuts() {

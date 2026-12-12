@@ -23,6 +23,11 @@
 //!   /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary
 //!   /AutoHide=smart|on|off`.
 //!
+//! * The window asks GitHub for the latest release when it opens. If it is
+//!   newer than the wdock embedded here, a button downloads that release's
+//!   setup, checks it against the release's SHA256SUMS.txt and runs it.
+//!   This is the setup's only network call; wdock itself makes none.
+//!
 //! Scheduled tasks, shortcuts and registry entries go through Windows
 //! PowerShell (present on every Windows 10/11), with the cmdlets the
 //! install scripts use.
@@ -531,6 +536,11 @@ fn ps(text: &str) -> String {
 
 /// Runs a script in Windows PowerShell without a window.
 fn powershell(script: &str) -> Result<(), String> {
+    powershell_output(script).map(drop)
+}
+
+/// Like `powershell`, and returns what the script wrote to its output.
+fn powershell_output(script: &str) -> Result<String, String> {
     // Without progress records stderr holds only real errors. A script that
     // got to its end succeeded: only a terminating error (Stop) fails it, not
     // a last cmdlet that merely found nothing to remove.
@@ -546,7 +556,7 @@ exit 0
         .output()
         .map_err(|e| format!("Could not run PowerShell: {e}"))?;
     if output.status.success() {
-        Ok(())
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {
         Err(format!("Setup step failed:\n\n{}", String::from_utf8_lossy(&output.stderr).trim()))
     }
@@ -566,6 +576,82 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+// ---- updates ----
+
+const RELEASES: &str = "https://api.github.com/repos/Buim1nh/wdock/releases/latest";
+
+/// A newer release on GitHub and where its setup is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Update {
+    version: String,
+    asset: String,
+    url: String,
+    sums: String,
+}
+
+/// "v0.10.2" or "0.10.2" as numbers, for comparing.
+fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = text.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok());
+    let version = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(version)
+}
+
+/// The script's tab-separated answer, when it names a newer release.
+fn parse_update(line: &str, current: &str) -> Option<Update> {
+    let mut fields = line.trim().split('\t');
+    let (tag, asset, url, sums) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+    let https = |u: &str| u.starts_with("https://github.com/Buim1nh/wdock/releases/download/");
+    if parse_version(tag)? <= parse_version(current)? || asset.is_empty() || !https(url) || !https(sums) {
+        return None;
+    }
+    Some(Update { version: tag.trim_start_matches('v').to_owned(), asset: asset.to_owned(), url: url.to_owned(), sums: sums.to_owned() })
+}
+
+fn check_for_update() -> Option<Update> {
+    let script = format!("[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$r = Invoke-RestMethod -UseBasicParsing -TimeoutSec 10 -Headers @{{ 'User-Agent' = 'wdock-setup' }} '{RELEASES}'
+$setup = $r.assets | Where-Object {{ $_.name -like 'wdock-setup-*.exe' }} | Select-Object -First 1
+$sums = $r.assets | Where-Object {{ $_.name -eq 'SHA256SUMS.txt' }} | Select-Object -First 1
+\"$($r.tag_name)`t$($setup.name)`t$($setup.browser_download_url)`t$($sums.browser_download_url)\"");
+    // Offline or rate-limited: say nothing, installing works as before.
+    let answer = powershell_output(&script).ok()?;
+    parse_update(answer.lines().last()?, VERSION)
+}
+
+/// Downloads the newer setup to the temp folder and checks its hash.
+fn download_update(update: &Update) -> Result<PathBuf, String> {
+    let path = std::env::temp_dir().join(&update.asset);
+    let script = format!("[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ErrorActionPreference = 'Stop'
+$headers = @{{ 'User-Agent' = 'wdock-setup' }}
+$sums = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 -Headers $headers '{sums}').Content
+if ($sums -is [byte[]]) {{ $sums = [Text.Encoding]::ASCII.GetString($sums) }}
+$line = $sums -split \"`n\" | Where-Object {{ $_ -match '^([0-9a-f]{{64}})\\s+\\*?{asset_re}\\s*$' }} | Select-Object -First 1
+if (-not $line) {{ throw 'The release has no checksum for {asset}.' }}
+$expected = ($line -split '\\s+')[0]
+Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Headers $headers '{url}' -OutFile '{path}'
+$actual = (Get-FileHash '{path}' -Algorithm SHA256).Hash.ToLower()
+if ($actual -ne $expected) {{ Remove-Item '{path}' -Force; throw 'The download does not match the release checksum.' }}",
+        sums = ps(&update.sums),
+        url = ps(&update.url),
+        path = ps(&path.to_string_lossy()),
+        asset = ps(&update.asset),
+        asset_re = ps(&regex_escape(&update.asset)),
+    );
+    powershell(&script).map_err(|e| format!("Could not download wdock {}.\n\n{e}", update.version))?;
+    Ok(path)
+}
+
+fn regex_escape(text: &str) -> String {
+    text.chars().fold(String::new(), |mut out, c| {
+        if r"\.^$|?*+()[]{}".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+        out
+    })
 }
 
 fn message(text: &str, icon: MESSAGEBOX_STYLE) {
@@ -590,16 +676,23 @@ const ID_TOPBAR: u16 = 112;
 const ID_AUTOHIDE: u16 = 113;
 const ID_INSTALL: u16 = 1;
 const ID_CANCEL: u16 = 2;
+const ID_UPDATE: u16 = 3;
 /// A worker thread finished; lParam is a `Box<Result<String, String>>`.
 const WM_APP_DONE: u32 = WM_APP + 1;
 /// A worker status line; lParam is a `Box<String>`.
 const WM_APP_STATUS: u32 = WM_APP + 2;
+/// The update check found a newer release; lParam is a `Box<Update>`.
+const WM_APP_UPDATE: u32 = WM_APP + 3;
+/// The newer setup was downloaded; lParam is a `Box<Result<PathBuf, String>>`.
+const WM_APP_DOWNLOADED: u32 = WM_APP + 4;
 
 struct Ui {
     hwnd: HWND,
     status: HWND,
     install: HWND,
     cancel: HWND,
+    update_button: HWND,
+    update: Option<Update>,
     controls: Vec<HWND>,
     fonts: Vec<HFONT>,
     finished: bool,
@@ -768,6 +861,9 @@ fn run_window() {
         let action = if updating { "Update" } else { "Install" };
         let install = add(w!("BUTTON"), action, WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, ID_INSTALL, 260.0, 450.0, 84.0, 28.0, normal);
         let cancel = add(w!("BUTTON"), "Cancel", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, ID_CANCEL, 352.0, 450.0, 84.0, 28.0, normal);
+        // Shown in place of the status line when GitHub has a newer release.
+        let update_button = add(w!("BUTTON"), "", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, ID_UPDATE, left, 450.0, 220.0, 28.0, normal);
+        let _ = ShowWindow(update_button, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
         controls.extend([sign_in, start, shortcut, usage, island, equalizer, theme, backdrop, topbar, autohide]);
 
         UI.set(Some(Ui {
@@ -775,11 +871,19 @@ fn run_window() {
             status,
             install,
             cancel,
+            update_button,
+            update: None,
             controls,
             fonts: vec![normal, heading, title_font],
             finished: false,
         }));
         let _ = ShowWindow(hwnd, SW_SHOW);
+        let target = hwnd.0 as isize;
+        std::thread::spawn(move || {
+            if let Some(update) = check_for_update() {
+                let _ = PostMessageW(Some(HWND(target as *mut _)), WM_APP_UPDATE, WPARAM(0), LPARAM(Box::into_raw(Box::new(update)) as isize));
+            }
+        });
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -847,6 +951,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 ID_CANCEL => {
                     let _ = unsafe { DestroyWindow(hwnd) };
                 }
+                ID_UPDATE => start_download(hwnd),
                 ID_INSTALL => {
                     let finished = UI.with_borrow(|ui| ui.as_ref().is_some_and(|u| u.finished));
                     if finished {
@@ -862,6 +967,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_APP_STATUS => {
             let text = unsafe { Box::from_raw(lparam.0 as *mut String) };
             set_status(&text);
+            LRESULT(0)
+        }
+        WM_APP_UPDATE => {
+            let update = unsafe { Box::from_raw(lparam.0 as *mut Update) };
+            show_update(*update);
+            LRESULT(0)
+        }
+        WM_APP_DOWNLOADED => {
+            let result = unsafe { Box::from_raw(lparam.0 as *mut Result<PathBuf, String>) };
+            finish_download(hwnd, *result);
             LRESULT(0)
         }
         WM_APP_DONE => {
@@ -895,7 +1010,74 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
+fn set_busy(busy: bool) {
+    UI.with_borrow(|ui| {
+        if let Some(ui) = ui {
+            for &c in ui.controls.iter().chain([&ui.install, &ui.cancel, &ui.update_button]) {
+                let _ = unsafe { EnableWindow(c, !busy) };
+            }
+        }
+    });
+}
+
+fn show_update(update: Update) {
+    UI.with_borrow_mut(|ui| {
+        let Some(ui) = ui.as_mut().filter(|u| !u.finished) else { return };
+        // An install already running keeps its status line.
+        if !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(ui.install) }.as_bool() {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowTextW(ui.update_button, &HSTRING::from(format!("Get wdock {} (newer)", update.version)));
+            let _ = ShowWindow(ui.status, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+            let _ = ShowWindow(ui.update_button, SW_SHOW);
+        }
+        ui.update = Some(update);
+    });
+}
+
+fn hide_update_button() {
+    UI.with_borrow(|ui| {
+        if let Some(ui) = ui {
+            unsafe {
+                let _ = ShowWindow(ui.update_button, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+                let _ = ShowWindow(ui.status, SW_SHOW);
+            }
+        }
+    });
+}
+
+fn start_download(hwnd: HWND) {
+    let Some(update) = UI.with_borrow(|ui| ui.as_ref().and_then(|u| u.update.clone())) else { return };
+    set_busy(true);
+    hide_update_button();
+    set_status(&format!("Downloading wdock {}...", update.version));
+    let target = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let result = download_update(&update);
+        let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), WM_APP_DOWNLOADED, WPARAM(0), LPARAM(Box::into_raw(Box::new(result)) as isize)) };
+    });
+}
+
+fn finish_download(hwnd: HWND, result: Result<PathBuf, String>) {
+    let started = result.and_then(|path| {
+        Command::new(&path).spawn().map(drop).map_err(|e| format!("Could not start {}: {e}", path.display()))
+    });
+    match started {
+        // The newer setup takes over with the same options read from config.toml.
+        Ok(()) => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+        }
+        Err(err) => {
+            set_status("The update did not download.");
+            set_busy(false);
+            message(&err, MB_ICONERROR);
+        }
+    }
+}
+
 fn start_install(hwnd: HWND) {
+    hide_update_button();
     let options = read_options();
     UI.with_borrow(|ui| {
         if let Some(ui) = ui {
@@ -962,6 +1144,34 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn newer_release_is_offered_only_when_newer() {
+        let line = |tag: &str| format!("{tag}\twdock-setup-0.9.0.exe\thttps://github.com/Buim1nh/wdock/releases/download/{tag}/wdock-setup-0.9.0.exe\thttps://github.com/Buim1nh/wdock/releases/download/{tag}/SHA256SUMS.txt");
+        let update = parse_update(&line("v0.9.0"), "0.8.0").unwrap();
+        assert_eq!(update.version, "0.9.0");
+        assert_eq!(update.asset, "wdock-setup-0.9.0.exe");
+        assert!(parse_update(&line("v0.8.0"), "0.8.0").is_none());
+        assert!(parse_update(&line("v0.7.9"), "0.8.0").is_none());
+        assert!(parse_update(&line("v0.10.0"), "0.9.3").is_some(), "numeric, not text, comparison");
+        assert!(parse_update("v0.9.0\t\t\t", "0.8.0").is_none(), "no setup asset");
+        assert!(parse_update("v0.9.0\tx.exe\thttps://evil.example/x.exe\thttps://evil.example/s.txt", "0.8.0").is_none());
+        assert!(parse_update("garbage", "0.8.0").is_none());
+    }
+
+    #[test]
+    fn versions_parse() {
+        assert_eq!(parse_version("v1.2.3"), Some((1, 2, 3)));
+        assert_eq!(parse_version("0.10.0"), Some((0, 10, 0)));
+        assert_eq!(parse_version("1.2"), None);
+        assert_eq!(parse_version("1.2.3.4"), None);
+        assert_eq!(parse_version("v1.2.x"), None);
+    }
+
+    #[test]
+    fn regex_escape_covers_dots() {
+        assert_eq!(regex_escape("wdock-setup-0.9.0.exe"), r"wdock-setup-0\.9\.0\.exe");
     }
 
     #[test]
