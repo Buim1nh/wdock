@@ -33,6 +33,10 @@ pub enum Mode {
     RestoreTaskbar,
     /// `--reload`: rebuilds the running shell, or restarts it if it is hung.
     Reload,
+    /// `--bluetooth-probe`: prints one Bluetooth snapshot for quick settings and exits.
+    BluetoothProbe,
+    /// `--list-files`: prints the launcher's file listing and exits.
+    ListFiles,
     /// Standalone camera preview, without starting or changing the shell.
     CameraPreview,
 }
@@ -47,6 +51,8 @@ fn parse_mode() -> Result<Mode, String> {
             "--shell" => Mode::Shell,
             "--restore-taskbar" => Mode::RestoreTaskbar,
             "--reload" => Mode::Reload,
+            "--bluetooth-probe" => Mode::BluetoothProbe,
+            "--list-files" => Mode::ListFiles,
             "--dev-child" => Mode::DevChild,
             other => return Err(format!("unknown argument: {other}")),
         };
@@ -63,11 +69,23 @@ fn main() -> ExitCode {
         }
     };
 
+    // Helpers of the running shell: no log file of their own, nothing else.
+    match mode {
+        Mode::BluetoothProbe => {
+            return if services::bluetooth::print_probe().is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        }
+        Mode::ListFiles => {
+            services::file_index::print_listing();
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+
     let log_name = match mode {
         Mode::DevSupervisor => "wdock-dev.log",
         Mode::Guard => "wdock-guard.log",
         Mode::CameraPreview => "wdock-camera.log",
-        Mode::Shell | Mode::DevChild | Mode::RestoreTaskbar | Mode::Reload => "wdock.log",
+        Mode::Shell | Mode::DevChild | Mode::RestoreTaskbar | Mode::Reload | Mode::BluetoothProbe | Mode::ListFiles => "wdock.log",
     };
     if let Err(err) = logging::init(&paths::log_dir().join(log_name)) {
         eprintln!("failed to open log file: {err}");
@@ -85,6 +103,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Mode::Shell | Mode::DevChild => app::run(mode).map_err(Into::into),
+        Mode::BluetoothProbe | Mode::ListFiles => Ok(()),
     };
 
     match result {
