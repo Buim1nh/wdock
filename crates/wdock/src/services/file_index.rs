@@ -36,20 +36,130 @@ pub struct FileEntry {
     pub recent: bool,
 }
 
+/// Every listed entry in one text buffer, rows pointing into it. Freed as one
+/// block when the launcher closes, it goes back to Windows; thousands of small
+/// strings would stay committed in the heap after use.
+#[derive(Default)]
+struct Packed {
+    text: String,
+    rows: Vec<Row>,
+}
+
+#[derive(Clone, Copy)]
+struct Row {
+    name: (u32, u32),
+    path: (u32, u32),
+    folder: bool,
+    recent: bool,
+}
+
+/// One entry seen through a `Packed` buffer.
+struct View<'a> {
+    name: &'a str,
+    path: &'a str,
+    folder: bool,
+    recent: bool,
+}
+
+trait Entry {
+    fn name(&self) -> &str;
+    fn recent(&self) -> bool;
+}
+
+impl Entry for FileEntry {
+    fn name(&self) -> &str { &self.name }
+    fn recent(&self) -> bool { self.recent }
+}
+
+impl Entry for View<'_> {
+    fn name(&self) -> &str { self.name }
+    fn recent(&self) -> bool { self.recent }
+}
+
+impl Packed {
+    fn is_empty(&self) -> bool { self.rows.is_empty() }
+
+    fn views(&self) -> Vec<View<'_>> {
+        let slice = |(start, end): (u32, u32)| self.text.get(start as usize..end as usize).unwrap_or("");
+        self.rows.iter().map(|r| View { name: slice(r.name), path: slice(r.path), folder: r.folder, recent: r.recent }).collect()
+    }
+}
+
+/// One line per entry: flags, name and path, tab-separated (neither holds a tab).
+fn encode(entries: &[FileEntry]) -> String {
+    let mut out = String::new();
+    for e in entries {
+        if e.name.contains(['\t', '\n']) || e.path.contains(['\t', '\n']) {
+            continue;
+        }
+        out.push(if e.folder { 'd' } else { 'f' });
+        out.push(if e.recent { 'r' } else { '-' });
+        out.push('\t');
+        out.push_str(&e.name);
+        out.push('\t');
+        out.push_str(&e.path);
+        out.push('\n');
+    }
+    out
+}
+
+fn pack(text: String) -> Packed {
+    let mut rows = Vec::new();
+    let mut at = 0usize;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let body = line.trim_end_matches(['\n', '\r']);
+        let mut parts = body.splitn(3, '\t');
+        let (Some(flags), Some(name), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let name_start = start + flags.len() + 1;
+        let path_start = name_start + name.len() + 1;
+        rows.push(Row {
+            name: (name_start as u32, (name_start + name.len()) as u32),
+            path: (path_start as u32, (path_start + path.len()) as u32),
+            folder: flags.starts_with('d'),
+            recent: flags.ends_with('r'),
+        });
+    }
+    rows.shrink_to_fit();
+    Packed { text, rows }
+}
+
+/// `wdock --list-files`: prints the listing for a launcher that runs it as a
+/// child process, so the walk's many small allocations end with that process.
+pub fn print_listing() {
+    print!("{}", encode(&list()));
+}
+
+fn list_in_child() -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let exe = std::env::current_exe().ok()?;
+    let output = Command::new(exe).arg("--list-files").creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null()).stderr(Stdio::null()).output()
+        .inspect_err(|err| log::info!("file listing process: {err}")).ok()?;
+    if !output.status.success() {
+        log::info!("file listing process exited with {}", output.status);
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
 struct Listing {
-    entries: Vec<FileEntry>,
+    packed: Packed,
     at: Option<Instant>,
     running: bool,
 }
 
-static LISTING: Mutex<Listing> = Mutex::new(Listing { entries: Vec::new(), at: None, running: false });
+static LISTING: Mutex<Listing> = Mutex::new(Listing { packed: Packed { text: String::new(), rows: Vec::new() }, at: None, running: false });
 
 /// Lists files in the background unless a recent listing exists; `done` runs
 /// on the worker once there is something new to search.
 pub fn refresh(done: impl FnOnce() + Send + 'static) {
     {
         let Ok(mut listing) = LISTING.lock() else { return };
-        let fresh = listing.at.is_some_and(|at| at.elapsed() < FRESH_FOR) && !listing.entries.is_empty();
+        let fresh = listing.at.is_some_and(|at| at.elapsed() < FRESH_FOR) && !listing.packed.is_empty();
         if fresh || listing.running {
             return;
         }
@@ -57,10 +167,10 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
     }
     let spawned = thread::Builder::new().name("file-index".into()).spawn(move || {
         let started = Instant::now();
-        let entries = list();
-        log::debug!("listed {} files for the launcher in {:?}", entries.len(), started.elapsed());
+        let packed = pack(list_in_child().unwrap_or_else(|| encode(&list())));
+        log::debug!("listed {} files for the launcher in {:?}", packed.rows.len(), started.elapsed());
         if let Ok(mut listing) = LISTING.lock() {
-            listing.entries = entries;
+            listing.packed = packed;
             listing.at = Some(Instant::now());
             listing.running = false;
         }
@@ -78,7 +188,7 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
 pub fn release() {
     if let Ok(mut listing) = LISTING.lock()
         && !listing.running {
-            listing.entries = Vec::new();
+            listing.packed = Packed::default();
         }
 }
 
@@ -88,30 +198,31 @@ pub fn find(query: &str, limit: usize) -> Vec<Candidate> {
         return Vec::new();
     }
     let Ok(listing) = LISTING.lock() else { return Vec::new() };
-    rank(query, &listing.entries, limit)
+    let views = listing.packed.views();
+    rank(query, &views, limit)
         .into_iter()
-        .map(|e| Candidate { name: e.name.clone(), target: Target::File(e.path.clone(), e.folder) })
+        .map(|e| Candidate { name: e.name.to_owned(), target: Target::File(e.path.to_owned(), e.folder) })
         .collect()
 }
 
-fn rank<'a>(query: &str, entries: &'a [FileEntry], limit: usize) -> Vec<&'a FileEntry> {
+fn rank<'a, E: Entry>(query: &str, entries: &'a [E], limit: usize) -> Vec<&'a E> {
     let query = query.trim().to_lowercase();
-    let mut scored: Vec<(i32, &FileEntry)> = entries
+    let mut scored: Vec<(i32, &E)> = entries
         .iter()
         .filter_map(|e| {
-            let name = e.name.to_lowercase();
+            let name = e.name().to_lowercase();
             let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let score = search::score(&query, &name).max(search::score(&query, &stem))?;
-            (score >= MIN_SCORE).then_some((score + if e.recent { 150 } else { 0 }, e))
+            (score >= MIN_SCORE).then_some((score + if e.recent() { 150 } else { 0 }, e))
         })
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name().len().cmp(&b.1.name().len())));
     let mut seen: Vec<&str> = Vec::new();
     scored
         .into_iter()
         .filter(|(_, e)| {
             // A recent item and the file it points to have the same name.
-            let key = e.name.as_str();
+            let key = e.name();
             if seen.contains(&key) { false } else { seen.push(key); true }
         })
         .take(limit)
@@ -208,6 +319,20 @@ mod tests {
         assert_eq!(names, ["Report final.pdf", "report-2025.docx"]);
         assert_eq!(rank("budget", &entries, 5)[0].name, "budget.xlsx");
         assert!(rank("bdgt", &entries, 5).is_empty(), "loose subsequences are noise");
+    }
+
+    #[test]
+    fn packed_listing_round_trips_and_ranks() {
+        let mut folder = file("Reports", false);
+        folder.folder = true;
+        let entries = vec![file("report-2025.docx", false), folder, file("Report final.pdf", true), file("bad\tname", false)];
+        let packed = pack(encode(&entries));
+        assert_eq!(packed.rows.len(), 3, "an entry with a tab is dropped");
+        let views = packed.views();
+        assert_eq!(views[1].name, "Reports");
+        assert!(views[1].folder && !views[1].recent && views[2].recent);
+        assert_eq!(views[2].path, r"C:\Users\me\Report final.pdf");
+        assert_eq!(rank("report", &views, 5)[0].name, "Report final.pdf");
     }
 
     #[test]

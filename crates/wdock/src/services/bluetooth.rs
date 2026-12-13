@@ -130,7 +130,7 @@ impl Probe {
         let shared = Shared::new(target);
         let worker = shared.clone();
         spawn(move || {
-            let snapshot = read_snapshot(&worker, None).unwrap_or_else(|err| {
+            let snapshot = probe_in_child().map_or_else(|| read_snapshot(&worker, None), Ok).unwrap_or_else(|err| {
                 log::info!("bluetooth probe: {err}");
                 Snapshot { ready: true, ..Default::default() }
             });
@@ -144,6 +144,64 @@ impl Probe {
 
 impl Drop for Probe {
     fn drop(&mut self) { self.shared.stop(); }
+}
+
+/// `wdock --bluetooth-probe`: reads one snapshot and prints it. Quick
+/// settings runs it as a child process because the WinRT Bluetooth, radio and
+/// device-query components keep about 3 MB in the process that loads them,
+/// and a child process gives that back when it exits.
+pub fn print_probe() -> Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let snapshot = read_snapshot(&Shared::new(HWND::default()), None);
+    unsafe { RoUninitialize() };
+    print!("{}", encode(&snapshot?));
+    Ok(())
+}
+
+/// The probe's snapshot, or None to read it in this process instead.
+fn probe_in_child() -> Option<Snapshot> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let exe = std::env::current_exe().ok()?;
+    let output = Command::new(exe).arg("--bluetooth-probe").creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null()).stderr(Stdio::null()).output()
+        .inspect_err(|err| log::info!("bluetooth probe process: {err}")).ok()?;
+    if !output.status.success() {
+        log::info!("bluetooth probe process exited with {}", output.status);
+        return None;
+    }
+    decode(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn encode(snapshot: &Snapshot) -> String {
+    let field = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+    let mut out = format!("bluetooth\t{}\t{}\n", u8::from(snapshot.available), u8::from(snapshot.on));
+    for d in &snapshot.devices {
+        out += &format!("device\t{}\t{}\t{}\t{}\t{}\t{}\n", field(&d.id), field(&d.name), u8::from(d.connected),
+            if d.kind == Kind::Audio { "audio" } else { "other" },
+            d.battery.map_or("-".to_owned(), |b| b.to_string()),
+            d.container.map_or("-".to_owned(), |g| format!("{:032x}", g.to_u128())));
+    }
+    out
+}
+
+fn decode(text: &str) -> Option<Snapshot> {
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next()?.split('\t').collect();
+    let [ "bluetooth", available, on ] = head[..] else { return None; };
+    let mut snapshot = Snapshot { ready: true, available: available == "1", on: on == "1", devices: Vec::new() };
+    for line in lines {
+        let f: Vec<&str> = line.split('\t').collect();
+        let ["device", id, name, connected, kind, battery, container] = f[..] else { return None; };
+        snapshot.devices.push(Device {
+            id: id.into(), name: name.into(), connected: connected == "1",
+            kind: if kind == "audio" { Kind::Audio } else { Kind::Other },
+            battery: battery.parse().ok(),
+            container: u128::from_str_radix(container, 16).ok().map(GUID::from_u128),
+        });
+    }
+    Some(snapshot)
 }
 
 enum Command { Refresh, Radio(bool), Device(String), Stop }
@@ -491,6 +549,22 @@ fn audio_action(shared: &Shared, device: &Device) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn probe_output_round_trips() {
+        let snapshot = Snapshot { ready: true, available: true, on: true, devices: vec![
+            Device { id: "BTHENUM#1".into(), name: "Buds\tPro".into(), connected: true, kind: Kind::Audio, battery: Some(80),
+                container: Some(GUID::from_u128(0x1234_5678_9abc_def0_1122_3344_5566_7788)) },
+            Device { id: "BTHLE#2".into(), name: "Mouse".into(), connected: false, kind: Kind::Other, battery: None, container: None },
+        ] };
+        let decoded = decode(&encode(&snapshot)).unwrap();
+        assert_eq!(decoded.devices[0].name, "Buds Pro");
+        assert_eq!(decoded.devices[0].container, snapshot.devices[0].container);
+        assert_eq!(decoded.devices[1], snapshot.devices[1]);
+        assert!(decoded.ready && decoded.available && decoded.on);
+        assert_eq!(decode(""), None);
+        assert_eq!(decode("bluetooth\t0\t0\n").unwrap().devices.len(), 0);
+    }
+
     use super::*;
 
     fn device(id: &str, name: &str, connected: bool, container: Option<GUID>) -> Device {
