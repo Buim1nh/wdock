@@ -356,7 +356,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_NCDESTROY => {
                 let state = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut BarState;
                 if !state.is_null() {
+                    let popup = (*state).activate;
                     drop(Box::from_raw(state));
+                    // A closed popup leaves freed blocks; give the pages back.
+                    if popup {
+                        crate::platform::memory::trim("a popup closed");
+                    }
                 }
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }

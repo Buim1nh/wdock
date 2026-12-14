@@ -28,7 +28,7 @@ use windows::core::{Result, w};
 
 use crate::model::search::{self, Candidate, Target};
 use crate::paths;
-use crate::services::icons;
+use crate::services::{icon_cache, icons};
 
 /// Posted to the main window when a fresh listing is ready.
 pub const WM_APP_INDEX: u32 = WM_APP + 21;
@@ -47,6 +47,9 @@ struct Index {
     pending: Option<Receiver<Vec<Candidate>>>,
     wic: Option<IWICImagingFactory>,
     icons: HashMap<String, Option<IWICBitmapSource>>,
+    /// Icons not on disk yet, for the next `fill_missing`.
+    missing: Vec<(String, u32)>,
+    filling: bool,
 }
 
 thread_local! {
@@ -91,6 +94,8 @@ pub fn start(target: HWND) {
         pending: None,
         wic,
         icons: HashMap::new(),
+        missing: Vec::new(),
+        filling: false,
     }));
     refresh(target);
 }
@@ -186,18 +191,104 @@ pub fn find(query: &str, limit: usize) -> Vec<Candidate> {
     .unwrap_or_default()
 }
 
-/// Icon for an app result, cached after the first load.
+/// Icons kept between launcher opens; more are loaded again when shown.
+const KEPT_ICONS: usize = 32;
+
+/// The launcher closed: drop the icon cache if it grew past `KEPT_ICONS`.
+/// Each entry is a decoded bitmap, and browsing results adds one per app.
+pub fn release_icons() {
+    with(|index| {
+        if index.icons.len() > KEPT_ICONS {
+            index.icons = HashMap::new();
+        }
+    });
+}
+
+/// Icon for an app result: from memory, else from the disk cache. A miss is
+/// queued for `fill_missing` instead of asking the shell here: shell icon
+/// extraction loads XAML, StartTileData and other components (tens of MB of
+/// images, several MB private) that would stay in the shell afterwards.
 pub fn icon(target: &str, size_px: u32) -> Option<IWICBitmapSource> {
     with(|index| {
         let key = format!("{size_px}:{target}");
         if let Some(cached) = index.icons.get(&key) {
             return cached.clone();
         }
-        let loaded = index.wic.as_ref().and_then(|wic| icons::load(wic, target, size_px).ok()).map(|i| i.image);
-        index.icons.insert(key, loaded.clone());
-        loaded
+        let wic = index.wic.clone()?;
+        match icon_cache::get(&wic, ICON_KIND, target, size_px) {
+            Some(entry) => {
+                index.icons.insert(key, entry.icon.clone());
+                entry.icon
+            }
+            None => {
+                if !index.missing.iter().any(|(t, s)| t == target && *s == size_px) {
+                    index.missing.push((target.to_owned(), size_px));
+                }
+                None
+            }
+        }
     })
     .flatten()
+}
+
+const ICON_KIND: &str = "launcher";
+
+/// Loads the queued icons in a `wdock --cache-icons` helper process that
+/// writes them to the disk cache, then runs `done` so the launcher redraws.
+pub fn fill_missing(done: impl FnOnce() + Send + 'static) {
+    let Some(work) = with(|index| {
+        if index.filling || index.missing.is_empty() {
+            return None;
+        }
+        index.filling = true;
+        Some(std::mem::take(&mut index.missing))
+    }).flatten() else { return };
+    let input: String = work.iter().map(|(target, size)| format!("{size}\t{target}\n")).collect();
+    let spawned = thread::Builder::new().name("icon-helper".into()).spawn(move || {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let run = std::env::current_exe().and_then(|exe| {
+            let mut child = Command::new(exe).arg("--cache-icons").creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(input.as_bytes())?;
+            }
+            child.wait()
+        });
+        if let Err(err) = run {
+            log::info!("icon helper: {err}");
+        }
+        done();
+    });
+    if let Err(err) = spawned {
+        log::error!("icon helper thread: {err}");
+    }
+}
+
+/// The helper finished: queue again whatever is still missing next time.
+pub fn filled() {
+    with(|index| index.filling = false);
+}
+
+/// `wdock --cache-icons`: reads `size<TAB>target` lines, loads each icon from
+/// the shell and stores it in the disk cache, an empty entry when there is none.
+pub fn cache_icons_from_stdin() {
+    use std::io::BufRead;
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let Ok(wic) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
+    for line in std::io::stdin().lock().lines().map_while(std::result::Result::ok) {
+        let Some((size, target)) = line.split_once('\t') else { continue };
+        let Ok(size) = size.parse::<u32>() else { continue };
+        let loaded = icons::load(&wic, target, size).ok();
+        let entry = icon_cache::Entry {
+            name: loaded.as_ref().map(|i| i.name.clone()).unwrap_or_default(),
+            aumid: None, exe: None, launch: None,
+            icon: loaded.map(|i| i.image),
+        };
+        icon_cache::put(ICON_KIND, target, size, &entry);
+    }
 }
 
 pub fn record_launch(candidate: &Candidate) {

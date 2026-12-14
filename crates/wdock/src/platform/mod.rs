@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod config_watch;
 pub mod sign_in;
 pub mod launch;
+pub mod memory;
 pub mod monitors;
 pub mod session;
 pub mod tray_host;

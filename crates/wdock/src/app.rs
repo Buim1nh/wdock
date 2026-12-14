@@ -356,11 +356,19 @@ impl Shell {
     /// notification balloons are held back.
     fn update_fullscreen(&mut self) {
         let foreground = unsafe { GetForegroundWindow() };
+        let checked = Instant::now();
         let monitor = wininfo::is_fullscreen_app(foreground).then(|| wininfo::monitor(foreground));
+        if checked.elapsed() > SLOW_EVENTS {
+            log::warn!("asking whether \"{}\" is full screen took {:?}", wininfo::title(foreground), checked.elapsed());
+        }
         let leave_confirmed = std::mem::take(&mut self.leave_confirmed);
+        // Still the game, just not covering its monitor right now; or a
+        // borderless window took over, as launchers do between a loading
+        // screen and the match. Showing the bars in that gap repaints them
+        // while the game loads, and hides them again a moment later.
         if monitor.is_none() && self.fullscreen.is_some() && !leave_confirmed
-            && self.game_process != 0 && wininfo::process_id(foreground) == self.game_process {
-            // Still the game, just not covering its monitor right now.
+            && (self.game_process != 0 && wininfo::process_id(foreground) == self.game_process
+                || wininfo::is_game_like(foreground)) {
             unsafe { SetTimer(Some(main_hwnd()), TIMER_LEAVE_GAME, LEAVE_GAME_MS, None) };
             return;
         }
@@ -382,7 +390,7 @@ impl Shell {
         }
         match monitor {
             Some(_) => log::info!("full-screen app \"{}\": hiding bars on its monitor", wininfo::title(foreground)),
-            None => log::info!("full-screen app gone: showing bars"),
+            None => log::info!("full-screen app gone: showing bars ({} in front)", wininfo::title(foreground)),
         }
         for &(hwnd, on) in &self.bars {
             let suspended = Some(on) == monitor;
