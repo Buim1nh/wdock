@@ -216,6 +216,8 @@ struct Shell {
     bars: Vec<(HWND, HMONITOR)>,
     /// Top-bar strips used to keep a foreground window from extending behind them.
     topbar_strips: Vec<(RECT, i32)>,
+    /// The last window moved below the top bar and where it was before.
+    topbar_moved: Cell<Option<(HWND, RECT)>>,
     pending_device_lost: bool,
     /// The monitor whose bars are hidden under a full-screen app (game mode).
     fullscreen: Option<HMONITOR>,
@@ -443,10 +445,17 @@ impl Shell {
             boundary = Some(boundary.map_or(strip.bottom, |y| y.max(strip.bottom)));
             monitor_bottom = Some(monitor_bottom.map_or(screen_bottom, |y| y.max(screen_bottom)));
         }
-        if let (Some(top), Some(bottom)) = (boundary, monitor_bottom)
-            && wininfo::move_below_topbar(foreground, top, bottom) {
-                log::info!("moved foreground window below WDock's top bar");
-            }
+        let (Some(top), Some(bottom)) = (boundary, monitor_bottom) else { return };
+        // A window that went straight back to where it was before we moved it
+        // places itself; moving it again only starts a tug of war.
+        let before = wininfo::rect(foreground);
+        if self.topbar_moved.get() == Some((foreground, before)) {
+            return;
+        }
+        if wininfo::move_below_topbar(foreground, top, bottom) {
+            self.topbar_moved.set(Some((foreground, before)));
+            log::info!("moved \"{}\" ({}) below WDock's top bar", wininfo::title(foreground), wininfo::class_name(foreground));
+        }
     }
 
     fn create_topbar(&self, gfx: &Rc<Gfx>, theme: &Rc<Theme>, monitor: &Monitor) -> Result<HWND> {
@@ -719,7 +728,7 @@ pub fn run(mode: Mode) -> Result<()> {
 
     SHELL.with_borrow_mut(|shell| {
         shell
-            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
+            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), topbar_moved: Cell::new(None), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
             .rebuild();
     });
     // Register appbars while Explorer's real Shell_TrayWnd is still the
