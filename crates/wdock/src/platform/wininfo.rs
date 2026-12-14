@@ -394,6 +394,14 @@ pub fn visible_rect(hwnd: HWND) -> RECT {
 /// Moves a window whose visible frame intrudes into WDock's top-bar strip so
 /// its top edge sits exactly below the bar. Keep the bottom edge on-screen.
 pub fn move_below_topbar(hwnd: HWND, top: i32, monitor_bottom: i32) -> bool {
+    // The work area already keeps maximized windows below the bar. A
+    // maximized UWP frame (ApplicationFrameWindow) still reports its top
+    // resize border in the DWM bounds, 8 px into the strip; the frame host
+    // maximizes it straight back after every move, a burst of moves on each
+    // activation that has left Settings minimized.
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool() } {
+        return false;
+    }
     let visible = visible_rect(hwnd);
     let offset = top - visible.top;
     if offset <= 0 { return false; }
