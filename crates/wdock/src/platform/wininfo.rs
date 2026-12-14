@@ -489,7 +489,15 @@ pub fn is_fullscreen_app(hwnd: HWND) -> bool {
     if let Some(rule) = game_rule(root, pid) {
         return rule;
     }
-    is_fullscreen(root) || exclusive_fullscreen()
+    // Asking the shell goes through explorer, which can take a second while
+    // a game loads; a captioned window is never the exclusive one.
+    is_fullscreen(root) || (!has_caption(root) && exclusive_fullscreen())
+}
+
+fn has_caption(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, WS_CAPTION};
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    style & WS_CAPTION.0 == WS_CAPTION.0
 }
 
 /// A borderless, non-resizable window (how games present themselves, even

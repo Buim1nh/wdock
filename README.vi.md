@@ -356,12 +356,12 @@ Bản release trên Windows 11, 2 màn hình 1080p.
 
 | Hạng mục | Kết quả |
 |---|---|
-| Working set riêng (shell / guard) | ~14–19 MB / ~1,2 MB |
+| Bộ nhớ riêng (shell / guard) | ~17 MB sau khi khởi động, ~18–20 MB sau khi dùng launcher, quick settings và cài đặt / ~1,7 MB |
 | CPU khi rảnh | 15–110 ms mỗi 60 giây (dưới 0,2%) |
 | CPU khi đang phát media (equalizer chuyển động) | ~16 ms mỗi 60 giây; tải của DWM không đổi |
-| CPU khi có app toàn màn hình ở phía trước | 0 ms trong 20 giây |
+| CPU khi có app toàn màn hình ở phía trước | 0 ms trong 20 giây; một trận TFT 20 phút: không tốn CPU, bộ nhớ không tăng |
 | Thời gian phát hiện F11/toàn màn hình | ~15 ms |
-| Rò rỉ (200 lần mở/đóng overview + 20 lần launcher) | handle ổn định, GDI 40–43, bộ nhớ dừng ở một mức |
+| Rò rỉ (200 lần mở/đóng overview + 20 lần launcher; 30 lần mở launcher) | handle ổn định, GDI 40–43, bộ nhớ dừng ở ~19,5 MB |
 | Shell crash | guard khởi động lại sau ~1 giây; icon khay hiện lại, taskbar vẫn ẩn |
 
 ## Giấy phép

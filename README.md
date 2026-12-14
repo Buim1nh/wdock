@@ -358,12 +358,12 @@ Release build on Windows 11, two 1080p monitors.
 
 | Item | Result |
 |---|---|
-| Private working set (shell / guard) | ~14–19 MB / ~1.2 MB |
+| Private memory (shell / guard) | ~17 MB after start, ~18–20 MB after using the launcher, quick settings and settings / ~1.7 MB |
 | CPU when idle | 15–110 ms per 60 s (under 0.2%) |
 | CPU while media plays (animated equalizer) | ~16 ms per 60 s; DWM's own load unchanged |
-| CPU with a full-screen app in front | 0 ms over 20 s |
+| CPU with a full-screen app in front | 0 ms over 20 s; a 20-minute TFT match: no CPU, memory flat |
 | Full-screen (F11) detection | ~15 ms |
-| Leaks (200 overview toggles + 20 launcher cycles) | handles stable, GDI 40–43, memory plateaus |
+| Leaks (200 overview toggles + 20 launcher cycles; 30 launcher opens) | handles stable, GDI 40–43, memory plateaus at ~19.5 MB |
 | Shell crash | the guard restarts it in ~1 s; tray icons return and the taskbar stays hidden |
 
 ## License

@@ -37,6 +37,8 @@ pub enum Mode {
     BluetoothProbe,
     /// `--list-files`: prints the launcher's file listing and exits.
     ListFiles,
+    /// `--cache-icons`: loads launcher icons into the disk cache and exits.
+    CacheIcons,
     /// Standalone camera preview, without starting or changing the shell.
     CameraPreview,
 }
@@ -53,6 +55,7 @@ fn parse_mode() -> Result<Mode, String> {
             "--reload" => Mode::Reload,
             "--bluetooth-probe" => Mode::BluetoothProbe,
             "--list-files" => Mode::ListFiles,
+            "--cache-icons" => Mode::CacheIcons,
             "--dev-child" => Mode::DevChild,
             other => return Err(format!("unknown argument: {other}")),
         };
@@ -78,6 +81,10 @@ fn main() -> ExitCode {
             services::file_index::print_listing();
             return ExitCode::SUCCESS;
         }
+        Mode::CacheIcons => {
+            services::apps_index::cache_icons_from_stdin();
+            return ExitCode::SUCCESS;
+        }
         _ => {}
     }
 
@@ -85,7 +92,7 @@ fn main() -> ExitCode {
         Mode::DevSupervisor => "wdock-dev.log",
         Mode::Guard => "wdock-guard.log",
         Mode::CameraPreview => "wdock-camera.log",
-        Mode::Shell | Mode::DevChild | Mode::RestoreTaskbar | Mode::Reload | Mode::BluetoothProbe | Mode::ListFiles => "wdock.log",
+        Mode::Shell | Mode::DevChild | Mode::RestoreTaskbar | Mode::Reload | Mode::BluetoothProbe | Mode::ListFiles | Mode::CacheIcons => "wdock.log",
     };
     if let Err(err) = logging::init(&paths::log_dir().join(log_name)) {
         eprintln!("failed to open log file: {err}");
@@ -103,7 +110,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Mode::Shell | Mode::DevChild => app::run(mode).map_err(Into::into),
-        Mode::BluetoothProbe | Mode::ListFiles => Ok(()),
+        Mode::BluetoothProbe | Mode::ListFiles | Mode::CacheIcons => Ok(()),
     };
 
     match result {

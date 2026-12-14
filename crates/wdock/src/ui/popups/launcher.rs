@@ -52,6 +52,8 @@ const TIMER_CARET: usize = 1;
 const CARET_MS: u32 = 530;
 /// The file listing finished: search again.
 const CMD_FILES: usize = 1;
+/// The icon helper wrote the missing icons to the disk cache.
+const CMD_ICONS: usize = 7;
 /// The clipboard text for Ctrl+V arrived.
 const CMD_PASTE: usize = 2;
 
@@ -289,10 +291,15 @@ impl View for LauncherView {
 
     fn destroy(&mut self) {
         file_index::release();
+        crate::services::apps_index::release_icons();
     }
 
     fn command(&mut self, id: usize) -> bool {
         match id {
+            CMD_ICONS => {
+                apps_index::filled();
+                true
+            }
             CMD_FILES if !self.query.trim().is_empty() => {
                 self.search(true);
                 true
@@ -448,6 +455,8 @@ impl View for LauncherView {
             text::draw(cx, &candidate.name, &name, rect(text_left, row.top + 4.0 * s, text_right, mid + 1.0 * s), fg);
             text::draw(cx, &self.subtitle(candidate), &detail, rect(text_left, mid, text_right, row.bottom - 5.0 * s), dim);
         }
+        let target = self.hwnd.0 as usize;
+        apps_index::fill_missing(move || bar::post_command(HWND(target as *mut _), CMD_ICONS));
     }
 
     fn char_input(&mut self, c: char) -> bool {
