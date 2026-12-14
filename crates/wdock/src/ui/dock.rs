@@ -332,7 +332,7 @@ impl Dock {
             shelf: HWND::default(),
             shelf_frame,
             model,
-            filter: (config.windows == DockWindows::ThisMonitor).then_some(monitor.handle),
+            filter: (config.effective_windows() == DockWindows::ThisMonitor).then_some(monitor.handle),
             monitor: *monitor,
             icon_size: config.base_icon_size(),
             magnification: match config.hover_effect {
@@ -829,7 +829,13 @@ impl Dock {
                 let admin_target = launch_target.clone();
                 items.push(MenuItem::action("Run as administrator", move || launch::open_as_admin(&admin_target)));
             }
-            items.push(MenuItem::action(label, move || launch::open(&launch_target)));
+            let (shared, here, launched) = (self.model.clone(), self.filter, entry.clone());
+            items.push(MenuItem::action(label, move || {
+                if let Some(monitor) = here {
+                    shared.borrow_mut().place_next_window(&launched, monitor);
+                }
+                launch::open(&launch_target);
+            }));
         }
         let target = self.model.clone();
         match entry.source {
@@ -1248,6 +1254,9 @@ impl View for Dock {
                 if let Some(index) = pressed.filter(|&i| self.hit(p) == Some(i)) {
                     let entry = self.entries[index].clone();
                     let launching = entry.windows.is_empty() && self.model.borrow().entry_launch(&entry).is_some();
+                    if launching && let Some(monitor) = self.filter {
+                        self.model.borrow_mut().place_next_window(&entry, monitor);
+                    }
                     self.model.borrow_mut().activate_entry(&entry);
                     if launching {
                         self.start_launch(index);
@@ -1267,6 +1276,9 @@ impl View for Dock {
     fn middle_click(&mut self, x: f32, y: f32) -> bool {
         let Some(index) = self.hit(self.pointer_at(x, y)) else { return false };
         let Some(target) = self.model.borrow().entry_launch(&self.entries[index]).map(str::to_owned) else { return false };
+        if let Some(monitor) = self.filter {
+            self.model.borrow_mut().place_next_window(&self.entries[index], monitor);
+        }
         launch::open(&target);
         self.start_launch(index);
         true

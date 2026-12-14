@@ -85,6 +85,7 @@ Tất cả ảnh có độ phân giải 1920×1080.
 - Bấm chuột giữa vào icon để mở cửa sổ mới; cuộn chuột trên icon để lần lượt chuyển qua các cửa sổ của app đó.
 - **Badge chưa đọc:** số đỏ trên icon khi app ghi số đó ở đầu tiêu đề cửa sổ, như trình duyệt, mail, app chat ("(3) Inbox"). Windows không có API để đọc badge của taskbar.
 - App mở từ dock sẽ nảy cho tới khi cửa sổ của nó hiện ra.
+- **Mỗi màn hình một dock:** mặc định màn hình nào cũng có dock, gồm app ghim và chỉ các cửa sổ đang nằm trên màn hình đó. Kéo cửa sổ sang màn khác thì icon của nó chuyển sang dock của màn đó. App mở từ dock nào sẽ mở trên màn hình của dock đó (app chạy quyền admin vẫn nằm chỗ Windows đặt).
 - Tự ẩn thông minh: dock trượt xuống khi có cửa sổ đè lên và hiện lại khi đưa chuột xuống đáy màn hình.
 
 ### Dynamic Island
@@ -181,7 +182,8 @@ Cửa sổ cài đặt có các tùy chọn:
 | Theme: theo Windows, tối, sáng | theo Windows |
 | Nền: trong mờ (acrylic) hoặc đặc | trong mờ |
 | Top bar: trên mọi màn hình hoặc chỉ màn hình chính | mọi màn hình |
-| Dock: ẩn khi có cửa sổ che, luôn tự ẩn, luôn hiện | ẩn khi bị che |
+| Dock: trên mọi màn hình (mỗi dock chỉ hiện cửa sổ của màn đó), chỉ màn hình chính, hoặc một dock đi theo chuột | mọi màn hình |
+| Ẩn dock: khi có cửa sổ che, luôn tự ẩn, luôn hiện | ẩn khi bị che |
 | Dynamic Island và equalizer chuyển động | bật, bật |
 
 Chạy lại bộ cài sẽ cập nhật wdock và hiện các thiết lập hiện tại, nên bạn cũng dùng nó để đổi thiết lập được. Chỉ những tùy chọn bạn đổi mới được ghi vào `config.toml`.
@@ -190,7 +192,7 @@ Chạy lại bộ cài sẽ cập nhật wdock và hiện các thiết lập hi�
 
 **Cập nhật:** khi mở cửa sổ cài đặt, bộ cài hỏi GitHub bản phát hành mới nhất. Nếu bản đó mới hơn bản nằm trong bộ cài, nút **Get wdock x.y.z (newer)** sẽ tải bộ cài mới, kiểm tra với `SHA256SUMS.txt` của bản phát hành rồi chạy nó. Không có mạng thì không hiện gì. Đây là lần gọi mạng duy nhất của bộ cài; bản thân wdock vẫn không gọi mạng, và chạy im lặng `/S` thì không kiểm tra.
 
-Để cài im lặng, chạy `wdock-setup-<version>.exe /S`, có thể thêm `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. Nếu cài im lặng bị lỗi, lý do được ghi vào `%TEMP%\wdock-setup.log`. Trình gỡ cũng nhận cờ `/S`.
+Để cài im lặng, chạy `wdock-setup-<version>.exe /S`, có thể thêm `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /Dock=all|primary|follow /AutoHide=smart|on|off`. Nếu cài im lặng bị lỗi, lý do được ghi vào `%TEMP%\wdock-setup.log`. Trình gỡ cũng nhận cờ `/S`.
 
 Bản phát hành còn có file zip dạng portable gồm `wdock.exe` và các script cài đặt.
 
@@ -249,7 +251,7 @@ Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào
 
 - **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop) và độ đục của nền, font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
 - **Top bar:** hiện trên màn hình nào (tất cả, màn hình chính, các màn hình còn lại, hoặc chọn theo số khi có nhiều màn hình), chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
-- **Dock:** hiện trên màn hình nào (các lựa chọn như top bar, thêm một dock đi theo chuột), hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
+- **Dock:** hiện trên màn hình nào (các lựa chọn như top bar, thêm một dock đi theo chuột), hiện cửa sổ nào (tất cả hoặc của màn hình đó; khi có dock trên mọi màn hình thì mặc định mỗi dock hiện cửa sổ của màn mình), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
 - **Dynamic Island:** bật/tắt, hiện trên màn hình nào (mặc định giống top bar), kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
 - **Shortcuts:** bấm vào một dòng rồi nhấn tổ hợp phím mới (phải có Win, Ctrl hoặc Alt). **Esc** để hủy, **Del** để tắt phím tắt đó. Tổ hợp đã dùng cho phím tắt khác của wdock sẽ bị từ chối. Panel chỉ đọc phím gửi tới chính nó; wdock vẫn không dùng keyboard hook.
 - khởi động cùng Windows (một tác vụ theo người dùng tên `wdock`, cùng tác vụ mà trình cài đặt tạo)
@@ -269,7 +271,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 | `[performance]` | `renderer` = `"software"` (WARP, khoảng 10 MB, không đánh thức GPU rời) hoặc `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"`, `"primary"`, `"secondary"` cho mọi màn hình phụ, hoặc số thứ tự như `"2"`, đếm từ trái sang phải), `date_format`, `time_format` |
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
-| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors` (giống top bar, hoặc `"follow"`: một dock duy nhất, chuyển sang màn hình nơi chuột chạm cạnh dưới), `windows`, `auto_hide`, `pinned` |
+| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors` (mặc định `"all"`; giống top bar, hoặc `"follow"`: một dock duy nhất, chuyển sang màn hình nơi chuột chạm cạnh dưới), `windows` (`"all"` hoặc `"this-monitor"`; bỏ trống thì là `"this-monitor"` khi có dock trên mọi màn hình, còn lại là `"all"`), `auto_hide`, `pinned` |
 | `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer`, `monitors` tùy chọn (giống top bar; bỏ trống thì theo top bar) |
 | `[game_mode]` | `always`, `never`: tên file chạy (`"cs2.exe"`) luôn bật hoặc không bao giờ bật game mode |
 | `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` để tắt |

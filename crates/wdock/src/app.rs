@@ -283,6 +283,7 @@ impl Shell {
         let monitors = monitors::enumerate();
         let max_scale = monitors.iter().map(|m| m.scale).fold(1.0, f32::max);
         self.model.borrow_mut().set_icon_size(self.config.dock.icon_source_size(max_scale));
+        self.model.borrow_mut().refresh_monitors();
         if let Some(primary) = monitors.iter().find(|m| m.primary).or(monitors.first()) {
             popup::set_context(Some(PopupContext {
                 gfx: gfx.clone(),
