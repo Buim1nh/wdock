@@ -103,6 +103,7 @@ const THEMES: [&str; 3] = ["auto", "dark", "light"];
 const BACKDROPS: [&str; 2] = ["acrylic", "solid"];
 const TOPBARS: [&str; 2] = ["all", "primary"];
 const AUTOHIDES: [&str; 3] = ["smart", "on", "off"];
+const DOCKS: [&str; 3] = ["all", "primary", "follow"];
 
 #[derive(Clone, Debug, PartialEq)]
 struct Options {
@@ -115,6 +116,8 @@ struct Options {
     theme: usize,
     backdrop: usize,
     topbar: usize,
+    /// None keeps a value the window has no choice for, such as `"2"`.
+    docks: Option<usize>,
     autohide: usize,
 }
 
@@ -136,6 +139,10 @@ impl Options {
             theme: pick(&THEMES, read("appearance", "theme"), 0),
             backdrop: pick(&BACKDROPS, read("appearance", "backdrop"), 0),
             topbar: pick(&TOPBARS, read("topbar", "monitors"), 0),
+            docks: match read("dock", "monitors") {
+                None => Some(0),
+                Some(v) => DOCKS.iter().position(|c| *c == v),
+            },
             autohide: pick(&AUTOHIDES, read("dock", "auto_hide"), 0),
         }
     }
@@ -160,6 +167,7 @@ impl Options {
                 "/theme" => self.theme = choose(&THEMES)?,
                 "/backdrop" => self.backdrop = choose(&BACKDROPS)?,
                 "/topbar" => self.topbar = choose(&TOPBARS)?,
+                "/dock" => self.docks = Some(choose(&DOCKS)?),
                 "/autohide" => self.autohide = choose(&AUTOHIDES)?,
                 _ => return Err(format!("Unknown option: {arg}")),
             }
@@ -252,6 +260,7 @@ fn write_config(options: &Options) -> Result<(), String> {
     let path = config_path();
     let mut text = std::fs::read_to_string(&path).unwrap_or_else(|_| TEMPLATE.to_owned());
     let quoted = |s: &str| format!("\"{s}\"");
+    let docks = options.docks.map(|i| ("dock", "monitors", quoted(DOCKS[i])));
     for (section, key, value) in [
         ("appearance", "theme", quoted(THEMES[options.theme])),
         ("appearance", "backdrop", quoted(BACKDROPS[options.backdrop])),
@@ -259,7 +268,7 @@ fn write_config(options: &Options) -> Result<(), String> {
         ("dock", "auto_hide", quoted(AUTOHIDES[options.autohide])),
         ("island", "enabled", options.island.to_string()),
         ("island", "animate_equalizer", options.equalizer.to_string()),
-    ] {
+    ].into_iter().chain(docks) {
         if get_key(&text, section, key).as_deref() != Some(value.trim_matches('"')) {
             text = set_key(&text, section, key, &value);
         }
@@ -674,6 +683,7 @@ const ID_THEME: u16 = 110;
 const ID_BACKDROP: u16 = 111;
 const ID_TOPBAR: u16 = 112;
 const ID_AUTOHIDE: u16 = 113;
+const ID_DOCKS: u16 = 114;
 const ID_INSTALL: u16 = 1;
 const ID_CANCEL: u16 = 2;
 const ID_UPDATE: u16 = 3;
@@ -719,7 +729,7 @@ fn run_window() {
 
         let scale = GetDpiForSystem() as f32 / 96.0;
         let px = |v: f32| (v * scale).round() as i32;
-        let (client_w, client_h) = (px(460.0), px(486.0));
+        let (client_w, client_h) = (px(460.0), px(516.0));
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let mut frame = windows::Win32::Foundation::RECT { left: 0, top: 0, right: client_w, bottom: client_h };
         let _ = AdjustWindowRectEx(&mut frame, style, false, WS_EX_CONTROLPARENT);
@@ -849,22 +859,29 @@ fn run_window() {
         let topbar = add(w!("COMBOBOX"), "", dropdown, ID_TOPBAR, 200.0, 338.0, 236.0, 200.0, normal);
         combo(topbar, &["On every monitor", "On the main monitor only"], options.topbar);
         row("Dock", 370.0);
-        let autohide = add(w!("COMBOBOX"), "", dropdown, ID_AUTOHIDE, 200.0, 368.0, 236.0, 200.0, normal);
+        let docks = add(w!("COMBOBOX"), "", dropdown, ID_DOCKS, 200.0, 368.0, 236.0, 200.0, normal);
+        let dock_choices = ["On every monitor, with its own windows", "On the main monitor only", "One dock that follows the pointer"];
+        match options.docks {
+            Some(i) => combo(docks, &dock_choices, i),
+            None => combo(docks, &[dock_choices[0], dock_choices[1], dock_choices[2], "Keep the current setting"], 3),
+        }
+        row("Dock hiding", 400.0);
+        let autohide = add(w!("COMBOBOX"), "", dropdown, ID_AUTOHIDE, 200.0, 398.0, 236.0, 200.0, normal);
         combo(autohide, &["Hide when a window covers it", "Always auto-hide", "Always visible"], options.autohide);
-        let island = add(w!("BUTTON"), "Dynamic Island (now playing, Pomodoro, notices)", checkbox, ID_ISLAND, left, 400.0, 412.0, 22.0, normal);
+        let island = add(w!("BUTTON"), "Dynamic Island (now playing, Pomodoro, notices)", checkbox, ID_ISLAND, left, 430.0, 412.0, 22.0, normal);
         check(island, options.island);
-        let equalizer = add(w!("BUTTON"), "Animated equalizer in the island", checkbox, ID_EQUALIZER, left + 18.0, 424.0, 394.0, 22.0, normal);
+        let equalizer = add(w!("BUTTON"), "Animated equalizer in the island", checkbox, ID_EQUALIZER, left + 18.0, 454.0, 394.0, 22.0, normal);
         check(equalizer, options.equalizer);
         let _ = EnableWindow(equalizer, options.island);
 
-        let status = add(w!("STATIC"), "", 0, 0, left, 458.0, 230.0, 18.0, normal);
+        let status = add(w!("STATIC"), "", 0, 0, left, 488.0, 230.0, 18.0, normal);
         let action = if updating { "Update" } else { "Install" };
-        let install = add(w!("BUTTON"), action, WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, ID_INSTALL, 260.0, 450.0, 84.0, 28.0, normal);
-        let cancel = add(w!("BUTTON"), "Cancel", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, ID_CANCEL, 352.0, 450.0, 84.0, 28.0, normal);
+        let install = add(w!("BUTTON"), action, WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, ID_INSTALL, 260.0, 480.0, 84.0, 28.0, normal);
+        let cancel = add(w!("BUTTON"), "Cancel", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, ID_CANCEL, 352.0, 480.0, 84.0, 28.0, normal);
         // Shown in place of the status line when GitHub has a newer release.
-        let update_button = add(w!("BUTTON"), "", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, ID_UPDATE, left, 450.0, 220.0, 28.0, normal);
+        let update_button = add(w!("BUTTON"), "", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, ID_UPDATE, left, 480.0, 220.0, 28.0, normal);
         let _ = ShowWindow(update_button, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
-        controls.extend([sign_in, start, shortcut, usage, island, equalizer, theme, backdrop, topbar, autohide]);
+        controls.extend([sign_in, start, shortcut, usage, island, equalizer, theme, backdrop, topbar, autohide, docks]);
 
         UI.set(Some(Ui {
             hwnd,
@@ -903,7 +920,7 @@ fn run_window() {
 fn control(id: u16) -> HWND {
     UI.with_borrow(|ui| {
         let ui = ui.as_ref()?;
-        let index = [ID_SIGN_IN, ID_START, ID_SHORTCUT, ID_USAGE, ID_ISLAND, ID_EQUALIZER, ID_THEME, ID_BACKDROP, ID_TOPBAR, ID_AUTOHIDE]
+        let index = [ID_SIGN_IN, ID_START, ID_SHORTCUT, ID_USAGE, ID_ISLAND, ID_EQUALIZER, ID_THEME, ID_BACKDROP, ID_TOPBAR, ID_AUTOHIDE, ID_DOCKS]
             .iter()
             .position(|&i| i == id)?;
         ui.controls.get(index).copied()
@@ -930,6 +947,7 @@ fn read_options() -> Options {
         theme: selected(ID_THEME),
         backdrop: selected(ID_BACKDROP),
         topbar: selected(ID_TOPBAR),
+        docks: Some(selected(ID_DOCKS)).filter(|&i| i < DOCKS.len()),
         autohide: selected(ID_AUTOHIDE),
     }
 }
@@ -1199,6 +1217,7 @@ mod tests {
             ("appearance", "theme"),
             ("appearance", "backdrop"),
             ("topbar", "monitors"),
+            ("dock", "monitors"),
             ("dock", "auto_hide"),
             ("island", "enabled"),
             ("island", "animate_equalizer"),
@@ -1219,12 +1238,13 @@ mod tests {
             theme: 0,
             backdrop: 0,
             topbar: 0,
+            docks: None,
             autohide: 0,
         };
-        let args = ["/S", "/NoSignIn", "/Theme=Dark", "/AutoHide=off", "/NoEqualizer"].map(String::from);
+        let args = ["/S", "/NoSignIn", "/Theme=Dark", "/AutoHide=off", "/NoEqualizer", "/Dock=primary"].map(String::from);
         let o = base.clone().with_flags(&args).unwrap();
         assert!(!o.sign_in && o.start_now && !o.equalizer);
-        assert_eq!((o.theme, o.autohide), (1, 2));
+        assert_eq!((o.theme, o.autohide, o.docks), (1, 2, Some(1)));
         assert!(base.clone().with_flags(&["/Theme=blue".into()]).is_err());
         assert!(base.with_flags(&["/Bogus".into()]).is_err());
     }
