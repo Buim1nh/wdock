@@ -29,7 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW,
     GetForegroundWindow, GetMessageW, KillTimer, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE,
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SetTimer,
-    TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY,
+    TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY,
     WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER, WNDCLASSW,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -218,6 +219,9 @@ struct Shell {
     topbar_strips: Vec<(RECT, i32)>,
     /// The last window moved below the top bar and where it was before.
     topbar_moved: Cell<Option<(HWND, RECT)>>,
+    /// When that move happened, so a minimize right after names the cause
+    /// (issue #54: Settings minimized itself on a second monitor).
+    topbar_moved_at: Cell<Option<std::time::Instant>>,
     pending_device_lost: bool,
     /// The monitor whose bars are hidden under a full-screen app (game mode).
     fullscreen: Option<HMONITOR>,
@@ -455,6 +459,7 @@ impl Shell {
         }
         if wininfo::move_below_topbar(foreground, top, bottom) {
             self.topbar_moved.set(Some((foreground, before)));
+            self.topbar_moved_at.set(Some(Instant::now()));
             log::info!("moved \"{}\" ({}) below WDock's top bar", wininfo::title(foreground), wininfo::class_name(foreground));
         }
     }
@@ -729,7 +734,7 @@ pub fn run(mode: Mode) -> Result<()> {
 
     SHELL.with_borrow_mut(|shell| {
         shell
-            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), topbar_moved: Cell::new(None), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
+            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), topbar_moved: Cell::new(None), topbar_moved_at: Cell::new(None), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
             .rebuild();
     });
     // Register appbars while Explorer's real Shell_TrayWnd is still the
@@ -836,6 +841,27 @@ fn unregister_hotkeys(hwnd: HWND) {
     SHORTCUTS.set(None);
 }
 
+/// Names every window that was just minimized or restored. It tells a minimize
+/// wdock caused (a dock click on an app already in front) from one that follows
+/// our top-bar move, and from a third party's: what issue #54 needs to know.
+fn log_minimizes(events: &[(u32, HWND)]) {
+    for &(event, hwnd) in events {
+        if event != EVENT_SYSTEM_MINIMIZESTART && event != EVENT_SYSTEM_MINIMIZEEND {
+            continue;
+        }
+        let pid = wininfo::process_id(hwnd);
+        let moved_below_topbar = SHELL.with_borrow(|shell| {
+            shell.as_ref().is_some_and(|shell| {
+                shell.topbar_moved.get().is_some_and(|(h, _)| h == hwnd)
+                    && shell.topbar_moved_at.get().is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+            })
+        });
+        let line = winevents::describe_minimize(event, &wininfo::title(hwnd), &wininfo::class_name(hwnd), pid,
+            &wininfo::process_name(pid), moved_below_topbar);
+        log::info!("{line}");
+    }
+}
+
 /// Hidden top-level window: unlike a message-only window it receives
 /// broadcasts and can register as a shell hook window.
 fn create_main_window() -> Result<HWND> {
@@ -925,6 +951,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let moved = !events.is_empty();
             let foreground_only = moved && events.iter().all(|(event, _)| *event == EVENT_SYSTEM_FOREGROUND);
             let location_only = moved && events.iter().all(|(event, _)| *event == EVENT_OBJECT_LOCATIONCHANGE);
+            log_minimizes(&events);
             // A rapid Alt+Tab sequence is only a foreground change. Shell
             // activation notifications already update full-screen state, so
             // skip taskbar enumeration and the duplicate fullscreen scan here.

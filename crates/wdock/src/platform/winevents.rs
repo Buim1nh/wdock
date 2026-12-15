@@ -105,6 +105,18 @@ pub fn install(target: HWND) -> Hooks {
     Hooks(hooks)
 }
 
+/// One log line for a minimize event. wdock minimizes only an app that is
+/// already in front (a dock click on a single-window app), so a minimize that
+/// follows a top-bar move points at the tug of war in issue #54.
+pub fn describe_minimize(event: u32, title: &str, class: &str, pid: u32, image: &str, moved_below_topbar: bool) -> String {
+    let kind = if event == EVENT_SYSTEM_MINIMIZESTART { "minimized" } else { "restored from minimized" };
+    let class = if class.is_empty() { "class?" } else { class };
+    let image = if image.is_empty() { "process gone" } else { image };
+    format!(
+        "{kind}: \"{title}\" ({class}, pid {pid} {image}), moved below the top bar by wdock just before: {moved_below_topbar}"
+    )
+}
+
 /// Takes all queued `(event, hwnd)` pairs.
 pub fn drain() -> Vec<(u32, HWND)> {
     WAKE_POSTED.set(false);
@@ -133,5 +145,21 @@ unsafe extern "system" fn callback(
     QUEUE.with_borrow_mut(|queue| queue.push((event, hwnd)));
     if !WAKE_POSTED.replace(true) {
         let _ = unsafe { PostMessageW(Some(TARGET.get()), WM_APP_WINEVENTS, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimize_line_names_the_window_and_the_wdock_move() {
+        let line = describe_minimize(EVENT_SYSTEM_MINIMIZESTART, "Settings", "ApplicationFrameWindow",
+            4242, "ApplicationFrameHost.exe", true);
+        assert!(line.starts_with("minimized: \"Settings\" (ApplicationFrameWindow, pid 4242 ApplicationFrameHost.exe)"));
+        assert!(line.ends_with("moved below the top bar by wdock just before: true"));
+        // A window that is already gone still leaves a readable line.
+        let restored = describe_minimize(EVENT_SYSTEM_MINIMIZEEND, "", "", 7, "", false);
+        assert_eq!(restored, "restored from minimized: \"\" (class?, pid 7 process gone), moved below the top bar by wdock just before: false");
     }
 }
