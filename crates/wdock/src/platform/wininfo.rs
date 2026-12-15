@@ -97,6 +97,27 @@ pub fn process_id(hwnd: HWND) -> u32 {
     pid
 }
 
+/// The image name of `pid` (`WhatsApp.exe`), for logs; empty when gone.
+pub fn process_name(pid: u32) -> String {
+    use windows::Win32::System::Threading::{
+        PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, OpenProcess, QueryFullProcessImageNameW,
+    };
+    if pid == 0 {
+        return String::new();
+    }
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return String::new();
+    };
+    let mut buf = [0u16; 260];
+    let mut len = buf.len() as u32;
+    let name = unsafe { QueryFullProcessImageNameW(handle, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut len) }
+        .ok()
+        .map(|()| String::from_utf16_lossy(&buf[..len as usize]));
+    let _ = unsafe { CloseHandle(handle) };
+    let path = name.unwrap_or_default();
+    path.rsplit(['\\', '/']).next().unwrap_or_default().to_owned()
+}
+
 /// The process that actually renders a window. UWP apps live in a frame owned by
 /// ApplicationFrameHost; the app itself owns the CoreWindow child.
 pub fn content_process_id(hwnd: HWND) -> u32 {
@@ -394,6 +415,14 @@ pub fn visible_rect(hwnd: HWND) -> RECT {
 /// Moves a window whose visible frame intrudes into WDock's top-bar strip so
 /// its top edge sits exactly below the bar. Keep the bottom edge on-screen.
 pub fn move_below_topbar(hwnd: HWND, top: i32, monitor_bottom: i32) -> bool {
+    // The work area already keeps maximized windows below the bar. A
+    // maximized UWP frame (ApplicationFrameWindow) still reports its top
+    // resize border in the DWM bounds, 8 px into the strip; the frame host
+    // maximizes it straight back after every move, a burst of moves on each
+    // activation that has left Settings minimized.
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool() } {
+        return false;
+    }
     let visible = visible_rect(hwnd);
     let offset = top - visible.top;
     if offset <= 0 { return false; }
