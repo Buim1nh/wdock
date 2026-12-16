@@ -475,7 +475,10 @@ impl WindowModel {
             return;
         };
         match self.foreground.filter(|fg| entry.active && entry.windows.contains(fg)) {
-            Some(fg) if entry.windows.len() == 1 => wininfo::minimize(fg),
+            // Windows can leave a minimized window as the foreground one when
+            // nothing else takes activation; a click then means "bring it back".
+            Some(fg) if entry.windows.len() == 1 && !wininfo::is_minimized(fg) => wininfo::minimize(fg),
+            Some(fg) if entry.windows.len() == 1 => self.focus(fg),
             Some(fg) => {
                 let i = entry.windows.iter().position(|&h| h == fg).unwrap_or(0);
                 self.focus(entry.windows[(i + 1) % entry.windows.len()]);

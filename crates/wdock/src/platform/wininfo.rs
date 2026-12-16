@@ -564,9 +564,20 @@ pub fn close(hwnd: HWND) {
     let _ = unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) };
 }
 
+thread_local! {
+    /// The last window wdock minimized itself (a dock click), for the log.
+    static OWN_MINIMIZE: std::cell::Cell<Option<(HWND, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
 pub fn minimize(hwnd: HWND) {
+    OWN_MINIMIZE.set(Some((hwnd, std::time::Instant::now())));
     // Async so a hung target cannot freeze the shell.
     let _ = unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) };
+}
+
+/// Whether wdock itself asked `hwnd` to minimize within the last `within`.
+pub fn minimized_by_wdock(hwnd: HWND, within: std::time::Duration) -> bool {
+    OWN_MINIMIZE.get().is_some_and(|(h, at)| h == hwnd && at.elapsed() < within)
 }
 
 fn work_area(monitor: HMONITOR) -> Option<RECT> {

@@ -106,14 +106,27 @@ pub fn install(target: HWND) -> Hooks {
 }
 
 /// One log line for a minimize event. wdock minimizes only an app that is
-/// already in front (a dock click on a single-window app), so a minimize that
-/// follows a top-bar move points at the tug of war in issue #54.
-pub fn describe_minimize(event: u32, title: &str, class: &str, pid: u32, image: &str, moved_below_topbar: bool) -> String {
-    let kind = if event == EVENT_SYSTEM_MINIMIZESTART { "minimized" } else { "restored from minimized" };
-    let class = if class.is_empty() { "class?" } else { class };
-    let image = if image.is_empty() { "process gone" } else { image };
+/// already in front (a dock click on a single-window app), so the line says
+/// whether that click, a top-bar move just before (the tug of war in issue
+/// #54) or neither preceded it. The handle pairs a minimize with its restore.
+pub struct MinimizeEvent<'a> {
+    pub event: u32,
+    pub hwnd: isize,
+    pub title: &'a str,
+    pub class: &'a str,
+    pub pid: u32,
+    pub image: &'a str,
+    pub by_dock_click: bool,
+    pub moved_below_topbar: bool,
+}
+
+pub fn describe_minimize(e: &MinimizeEvent) -> String {
+    let kind = if e.event == EVENT_SYSTEM_MINIMIZESTART { "minimized" } else { "restored from minimized" };
+    let class = if e.class.is_empty() { "class?" } else { e.class };
+    let image = if e.image.is_empty() { "process gone" } else { e.image };
     format!(
-        "{kind}: \"{title}\" ({class}, pid {pid} {image}), moved below the top bar by wdock just before: {moved_below_topbar}"
+        "{kind}: \"{}\" ({class}, hwnd {:#x}, pid {} {image}), by a wdock dock click: {}, moved below the top bar by wdock just before: {}",
+        e.title, e.hwnd, e.pid, e.by_dock_click, e.moved_below_topbar
     )
 }
 
@@ -154,12 +167,17 @@ mod tests {
 
     #[test]
     fn minimize_line_names_the_window_and_the_wdock_move() {
-        let line = describe_minimize(EVENT_SYSTEM_MINIMIZESTART, "Settings", "ApplicationFrameWindow",
-            4242, "ApplicationFrameHost.exe", true);
-        assert!(line.starts_with("minimized: \"Settings\" (ApplicationFrameWindow, pid 4242 ApplicationFrameHost.exe)"));
-        assert!(line.ends_with("moved below the top bar by wdock just before: true"));
+        let line = describe_minimize(&MinimizeEvent {
+            event: EVENT_SYSTEM_MINIMIZESTART, hwnd: 0x1_0234, title: "Settings", class: "ApplicationFrameWindow",
+            pid: 4242, image: "ApplicationFrameHost.exe", by_dock_click: false, moved_below_topbar: true,
+        });
+        assert!(line.starts_with("minimized: \"Settings\" (ApplicationFrameWindow, hwnd 0x10234, pid 4242 ApplicationFrameHost.exe)"));
+        assert!(line.ends_with("by a wdock dock click: false, moved below the top bar by wdock just before: true"));
         // A window that is already gone still leaves a readable line.
-        let restored = describe_minimize(EVENT_SYSTEM_MINIMIZEEND, "", "", 7, "", false);
-        assert_eq!(restored, "restored from minimized: \"\" (class?, pid 7 process gone), moved below the top bar by wdock just before: false");
+        let restored = describe_minimize(&MinimizeEvent {
+            event: EVENT_SYSTEM_MINIMIZEEND, hwnd: 7, title: "", class: "", pid: 7, image: "",
+            by_dock_click: true, moved_below_topbar: false,
+        });
+        assert_eq!(restored, "restored from minimized: \"\" (class?, hwnd 0x7, pid 7 process gone), by a wdock dock click: true, moved below the top bar by wdock just before: false");
     }
 }

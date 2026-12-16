@@ -856,8 +856,16 @@ fn log_minimizes(events: &[(u32, HWND)]) {
                     && shell.topbar_moved_at.get().is_some_and(|at| at.elapsed() < Duration::from_secs(2))
             })
         });
-        let line = winevents::describe_minimize(event, &wininfo::title(hwnd), &wininfo::class_name(hwnd), pid,
-            &wininfo::process_name(pid), moved_below_topbar);
+        let line = winevents::describe_minimize(&winevents::MinimizeEvent {
+            event,
+            hwnd: hwnd.0 as isize,
+            title: &wininfo::title(hwnd),
+            class: &wininfo::class_name(hwnd),
+            pid,
+            image: &wininfo::process_name(pid),
+            by_dock_click: wininfo::minimized_by_wdock(hwnd, Duration::from_secs(2)),
+            moved_below_topbar,
+        });
         log::info!("{line}");
     }
 }
