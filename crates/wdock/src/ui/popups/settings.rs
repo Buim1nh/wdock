@@ -820,8 +820,12 @@ mod tests {
     fn font_row_cycles_installed_families() {
         let mut config = Config::default();
         assert_eq!(Setting::Font.value(&config, false), "Auto");
+        // The first installed family after "auto": Segoe UI Variable Text on Windows 11,
+        // Segoe UI on Windows 10, which has no Segoe UI Variable.
+        let first = super::next_font("auto");
+        assert_ne!(first, "auto");
         assert!(matches!(Setting::Font.change(&config, false, 1),
-            Change::Key("appearance", "font", ref v) if v == "\"Segoe UI Variable Text\""));
+            Change::Key("appearance", "font", ref v) if *v == format!("\"{first}\"")));
         config.appearance.font = "Arial".into();
         assert_eq!(super::next_font("Arial"), "auto");
         assert_eq!(Setting::Font.value(&config, false), "Arial");
