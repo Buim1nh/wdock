@@ -252,7 +252,7 @@ impl Setting {
                 None => "Like top bar".to_owned(),
                 Some(scope) => scope_label(scope),
             },
-            Self::DockWindows => match config.dock.windows {
+            Self::DockWindows => match config.dock.effective_windows() {
                 DockWindows::All => "All",
                 DockWindows::ThisMonitor => "This monitor",
             },
@@ -376,7 +376,7 @@ impl Setting {
                     next => key("island", "monitors", &next.as_toml()),
                 },
             },
-            Self::DockWindows => key("dock", "windows", match config.dock.windows {
+            Self::DockWindows => key("dock", "windows", match config.dock.effective_windows() {
                 DockWindows::All => "\"this-monitor\"",
                 DockWindows::ThisMonitor => "\"all\"",
             }),
@@ -820,8 +820,12 @@ mod tests {
     fn font_row_cycles_installed_families() {
         let mut config = Config::default();
         assert_eq!(Setting::Font.value(&config, false), "Auto");
+        // The first installed family after "auto": Segoe UI Variable Text on Windows 11,
+        // Segoe UI on Windows 10, which has no Segoe UI Variable.
+        let first = super::next_font("auto");
+        assert_ne!(first, "auto");
         assert!(matches!(Setting::Font.change(&config, false, 1),
-            Change::Key("appearance", "font", ref v) if v == "\"Segoe UI Variable Text\""));
+            Change::Key("appearance", "font", ref v) if *v == format!("\"{first}\"")));
         config.appearance.font = "Arial".into();
         assert_eq!(super::next_font("Arial"), "auto");
         assert_eq!(Setting::Font.value(&config, false), "Arial");
@@ -873,6 +877,10 @@ mod tests {
         assert_eq!(Setting::TimeFormat.value(&config, false), "24-hour");
         assert!(matches!(Setting::TimeFormat.change(&config, false, 1),
             Change::Key("topbar", "time_format", ref v) if v == "\"h:mm tt\""));
+        assert_eq!(Setting::DockWindows.value(&config, false), "This monitor");
+        assert!(matches!(Setting::DockWindows.change(&config, false, 1),
+            Change::Key("dock", "windows", ref v) if v == "\"all\""));
+        config.dock.monitors = MonitorScope::Primary;
         assert!(matches!(Setting::DockWindows.change(&config, false, 1),
             Change::Key("dock", "windows", ref v) if v == "\"this-monitor\""));
     }

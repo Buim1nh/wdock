@@ -224,7 +224,9 @@ pub struct TrayConfig {
 pub struct DockConfig {
     pub icon_size: f32,
     pub monitors: MonitorScope,
-    pub windows: DockWindows,
+    /// Left out: each dock shows its own monitor's windows when there is a
+    /// dock on every monitor, otherwise all windows (see `effective_windows`).
+    pub windows: Option<DockWindows>,
     /// Hovered icons grow up to this factor; 1 turns magnification off.
     pub magnification: f32,
     pub hover_effect: DockHoverEffect,
@@ -243,6 +245,13 @@ pub enum DockHoverEffect {
 }
 
 impl DockConfig {
+    pub fn effective_windows(&self) -> DockWindows {
+        self.windows.unwrap_or(match self.monitors {
+            MonitorScope::All => DockWindows::ThisMonitor,
+            _ => DockWindows::All,
+        })
+    }
+
     pub fn base_icon_size(&self) -> f32 {
         if self.icon_size.is_finite() { self.icon_size.clamp(16.0, 96.0) } else { 32.0 }
     }
@@ -358,8 +367,8 @@ impl Default for DockConfig {
     fn default() -> Self {
         Self {
             icon_size: 32.0,
-            monitors: MonitorScope::Primary,
-            windows: DockWindows::All,
+            monitors: MonitorScope::All,
+            windows: None,
             magnification: 2.0,
             hover_effect: DockHoverEffect::Magnify,
             hover_size: None,
@@ -486,6 +495,18 @@ mod tests {
     fn dock_can_follow_the_pointer() {
         let config: Config = toml::from_str("[dock]\nmonitors = \"follow\"\n").unwrap();
         assert_eq!(config.dock.monitors, MonitorScope::Follow);
+        assert_eq!(config.dock.effective_windows(), DockWindows::All);
+    }
+
+    #[test]
+    fn docks_on_every_monitor_show_their_own_windows_by_default() {
+        let config = Config::default();
+        assert_eq!(config.dock.monitors, MonitorScope::All);
+        assert_eq!(config.dock.effective_windows(), DockWindows::ThisMonitor);
+        let primary: Config = toml::from_str("[dock]\nmonitors = \"primary\"\n").unwrap();
+        assert_eq!(primary.dock.effective_windows(), DockWindows::All);
+        let explicit: Config = toml::from_str("[dock]\nwindows = \"all\"\n").unwrap();
+        assert_eq!(explicit.dock.effective_windows(), DockWindows::All);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -69,7 +70,21 @@ pub struct WindowModel {
     icon_px: u32,
     /// Bumped whenever the pinned list changes, since entries refer to it by index.
     pins_revision: u64,
+    /// An app just opened from a per-monitor dock, whose window belongs there.
+    placement: Option<Placement>,
 }
+
+/// Apps open where Windows or their saved state says, often the primary
+/// monitor; a dock that shows only its monitor's windows would then never see
+/// the app it opened. The first matching window is carried to the dock.
+struct Placement {
+    source: EntrySource,
+    monitor: HMONITOR,
+    until: Instant,
+}
+
+/// Long enough for a cold start of a heavy app.
+const PLACEMENT_WINDOW: Duration = Duration::from_secs(20);
 
 fn hidden_path() -> PathBuf {
     crate::paths::local_dir().join("hidden.txt")
@@ -125,6 +140,7 @@ impl WindowModel {
             wic: None,
             icon_px: 0,
             pins_revision: 0,
+            placement: None,
         }
     }
 
@@ -209,7 +225,7 @@ impl WindowModel {
             (None, true) => {
                 let identity = Identity::of_window(hwnd);
                 log::debug!("track {:?} \"{}\" {:?}", hwnd.0, wininfo::title(hwnd), identity);
-                let monitor = wininfo::monitor(hwnd);
+                let monitor = self.place(hwnd, &identity).unwrap_or_else(|| wininfo::monitor(hwnd));
                 let badge = badge_of(&wininfo::title(hwnd));
                 self.insert(TrackedWindow { hwnd, identity, monitor, last_active: 0, flashing: false, badge });
                 true
@@ -318,10 +334,17 @@ impl WindowModel {
             let owner = wininfo::root_owner(hwnd);
             self.index(owner).map(|_| owner)
         };
+        let mut moved = false;
         if let Some(hwnd) = tracked {
             self.touch(hwnd);
+            // A single-instance app answers a launch by bringing its window forward.
+            if self.placement.is_some()
+                && let Some(i) = self.index(hwnd)
+                && let Some(monitor) = self.place(hwnd, &self.windows[i].identity.clone()) {
+                    moved = std::mem::replace(&mut self.windows[i].monitor, monitor) != monitor;
+            }
         }
-        std::mem::replace(&mut self.foreground, tracked) != tracked
+        (std::mem::replace(&mut self.foreground, tracked) != tracked) | moved
     }
 
     /// Dock entries, optionally limited to windows on one monitor. Pinned apps
@@ -401,6 +424,47 @@ impl WindowModel {
         }
     }
 
+    /// Re-reads every window's monitor. Monitor handles change when displays
+    /// come and go, and Windows moves windows off a removed monitor without
+    /// telling us, which would leave them on no dock.
+    pub fn refresh_monitors(&mut self) -> bool {
+        let mut changed = false;
+        for window in &mut self.windows {
+            let monitor = wininfo::monitor(window.hwnd);
+            changed |= std::mem::replace(&mut window.monitor, monitor) != monitor;
+        }
+        changed
+    }
+
+    /// The next window of `entry`'s app that opens or comes forward soon
+    /// belongs on `monitor`, the monitor of the dock it was opened from.
+    pub fn place_next_window(&mut self, entry: &Entry, monitor: HMONITOR) {
+        self.placement = Some(Placement { source: entry.source.clone(), monitor, until: Instant::now() + PLACEMENT_WINDOW });
+    }
+
+    /// Carries `hwnd` to the pending placement's monitor when it is that app's
+    /// window, ending the placement. Returns the window's monitor if it moved.
+    fn place(&mut self, hwnd: HWND, identity: &Identity) -> Option<HMONITOR> {
+        let placement = self.placement.as_ref()?;
+        if Instant::now() > placement.until {
+            self.placement = None;
+            return None;
+        }
+        let matches = match &placement.source {
+            EntrySource::Pinned(i) => self.pinned.get(*i).is_some_and(|p| p.matches(identity)),
+            EntrySource::Running(key) => identity.key() == *key,
+        };
+        if !matches {
+            return None;
+        }
+        let target = self.placement.take()?.monitor;
+        if wininfo::monitor(hwnd) == target || !wininfo::move_to_monitor(hwnd, target) {
+            return None;
+        }
+        log::info!("moved \"{}\" to the monitor of the dock it was opened from", wininfo::title(hwnd));
+        Some(wininfo::monitor(hwnd))
+    }
+
     /// Dock click / Win+number: launch when nothing is open, minimize the only
     /// active window, cycle when several are open, otherwise bring it forward.
     pub fn activate_entry(&mut self, entry: &Entry) {
@@ -411,7 +475,10 @@ impl WindowModel {
             return;
         };
         match self.foreground.filter(|fg| entry.active && entry.windows.contains(fg)) {
-            Some(fg) if entry.windows.len() == 1 => wininfo::minimize(fg),
+            // Windows can leave a minimized window as the foreground one when
+            // nothing else takes activation; a click then means "bring it back".
+            Some(fg) if entry.windows.len() == 1 && !wininfo::is_minimized(fg) => wininfo::minimize(fg),
+            Some(fg) if entry.windows.len() == 1 => self.focus(fg),
             Some(fg) => {
                 let i = entry.windows.iter().position(|&h| h == fg).unwrap_or(0);
                 self.focus(entry.windows[(i + 1) % entry.windows.len()]);
@@ -556,6 +623,7 @@ impl WindowModel {
 
     fn save_pins(&mut self) {
         self.pins_revision += 1;
+        self.placement = None;
         let targets: Vec<String> = self.pinned.iter().map(|p| p.target.clone()).collect();
         crate::model::pins::save(&targets);
     }

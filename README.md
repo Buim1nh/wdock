@@ -85,6 +85,7 @@ All screenshots are 1920×1080.
 - Middle-click an icon for a new window; scroll over an icon to step through that app's windows.
 - **Unread badges:** a red count on the icon when an app puts one at the start of its window title, as browsers, mail and chat apps do ("(3) Inbox"). Windows offers no way to read the taskbar's own badges.
 - An app launched from the dock bounces until its window appears.
+- **One dock per monitor:** by default every monitor has a dock with the pinned apps and only the windows on that monitor. Move a window to another screen and its icon moves to that screen's dock. An app opened from a dock opens on that dock's monitor (elevated apps stay where Windows puts them).
 - Smart auto-hide: the dock slides away while a window overlaps it and comes back at the bottom edge.
 
 ### Dynamic Island
@@ -185,7 +186,8 @@ The setup window offers:
 | Theme: follow Windows, dark, light | follow Windows |
 | Background: translucent (acrylic) or solid | translucent |
 | Top bar: on every monitor or the main one only | every monitor |
-| Dock: hide when a window covers it, always auto-hide, always visible | hide when covered |
+| Dock: on every monitor with its own windows, on the main monitor only, or one dock that follows the pointer | every monitor |
+| Dock hiding: when a window covers it, always auto-hide, always visible | hide when covered |
 | Dynamic Island, and its animated equalizer | on, on |
 
 Running the setup again updates wdock and shows your current settings, so you can also use it to change them. Only the options you change are written to `config.toml`.
@@ -194,13 +196,13 @@ To remove wdock, use **Settings > Apps > wdock > Uninstall**, or run `%LOCALAPPD
 
 **Updates:** when the setup window opens it asks GitHub for the latest release. If that is newer than the version inside the setup, a **Get wdock x.y.z (newer)** button downloads the newer setup, checks it against the release's `SHA256SUMS.txt` and runs it. Offline, nothing is shown. This is the setup's only network call; wdock itself still makes none, and a silent `/S` run does not check.
 
-For a silent install, run `wdock-setup-<version>.exe /S`, optionally with `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. A silent run that fails writes the reason to `%TEMP%\wdock-setup.log`. The uninstallers take `/S` too.
+For a silent install, run `wdock-setup-<version>.exe /S`, optionally with `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /Dock=all|primary|follow /AutoHide=smart|on|off`. A silent run that fails writes the reason to `%TEMP%\wdock-setup.log`. The uninstallers take `/S` too.
 
 The release also has a portable zip with `wdock.exe` and the install scripts.
 
 ### From source
 
-Building needs the [Rust toolchain](https://rustup.rs) (stable, edition 2024). Installing does not need admin rights.
+Building needs the [Rust toolchain](https://rustup.rs) (stable, edition 2024) with the MSVC target, the rustup default on Windows. With the GNU toolchain the setup builds without its themed controls. Installing does not need admin rights.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -253,7 +255,7 @@ Changing options does not need the setup again. Click the status icons in the to
 
 - **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop and its opacity, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
 - **Top bar:** which monitors (all, primary, the others, or one by number on a multi-monitor PC), height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
-- **Dock:** which monitors (the same choices, plus one dock that follows the pointer), which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
+- **Dock:** which monitors (the same choices, plus one dock that follows the pointer), which windows (all or this monitor; a dock on every monitor shows its own by default), auto-hide, hover effect (magnify or glass), icon size and hover size
 - **Dynamic Island:** on/off, which monitors (like the top bar by default), style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
 - **Shortcuts:** click a row, then press the new combination (it needs Win, Ctrl or Alt). **Esc** cancels and **Del** turns the shortcut off. A combination already used by another wdock shortcut is refused. Only keys sent to the open panel are read; there is still no keyboard hook.
 - start at sign-in (a per-user scheduled task named `wdock`, the same one the setup creates)
@@ -273,7 +275,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"`, `"primary"`, `"secondary"` for every other monitor, or a number such as `"2"`, counted left to right), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
-| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors` (like the top bar's, or `"follow"`: one dock that moves to the monitor where the pointer reaches the bottom edge), `windows`, `auto_hide`, `pinned` |
+| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors` (`"all"` by default; like the top bar's, or `"follow"`: one dock that moves to the monitor where the pointer reaches the bottom edge), `windows` (`"all"` or `"this-monitor"`; left out, `"this-monitor"` when there is a dock on every monitor, otherwise `"all"`), `auto_hide`, `pinned` |
 | `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true), optional `monitors` (like the top bar's; left out, it follows the top bar) |
 | `[game_mode]` | `always`, `never`: executable names (`"cs2.exe"`) that always or never use game mode |
 | `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` turns one off |

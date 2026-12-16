@@ -42,9 +42,11 @@ overflow = []
 icon_size = 32
 # Docks on "all" monitors, the "primary" one, or one dock that "follow"s the
 # pointer: push it against the bottom edge of another monitor to bring the dock there.
-monitors = "primary"
+monitors = "all"
 # Which windows a dock shows: "all" or only those on its own monitor ("this-monitor").
-windows = "all"
+# Left out, a dock on every monitor shows its own monitor's windows and a single
+# dock shows them all. An app opened from a "this-monitor" dock opens on that monitor.
+# windows = "this-monitor"
 # "magnify" enlarges hovered icons; "glass" highlights without resizing.
 hover_effect = "magnify"
 # Optional maximum icon size during magnification (16-192, at most 3x icon_size).
