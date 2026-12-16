@@ -198,7 +198,7 @@ Bản phát hành còn có file zip dạng portable gồm `wdock.exe` và các s
 
 ### Từ mã nguồn
 
-Để build cần [Rust toolchain](https://rustup.rs) (stable, edition 2024). Cài đặt không cần quyền admin.
+Để build cần [Rust toolchain](https://rustup.rs) (stable, edition 2024) với target MSVC, mặc định của rustup trên Windows. Với toolchain GNU, bản setup vẫn build được nhưng không có giao diện control mới. Cài đặt không cần quyền admin.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1

@@ -202,7 +202,7 @@ The release also has a portable zip with `wdock.exe` and the install scripts.
 
 ### From source
 
-Building needs the [Rust toolchain](https://rustup.rs) (stable, edition 2024). Installing does not need admin rights.
+Building needs the [Rust toolchain](https://rustup.rs) (stable, edition 2024) with the MSVC target, the rustup default on Windows. With the GNU toolchain the setup builds without its themed controls. Installing does not need admin rights.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1

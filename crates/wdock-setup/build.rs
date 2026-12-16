@@ -11,11 +11,17 @@
 use std::path::{Path, PathBuf};
 
 fn main() {
-    // Common controls v6: themed checkboxes, combo boxes and buttons.
-    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
-    println!(
-        "cargo:rustc-link-arg-bins=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
-    );
+    // Common controls v6: themed checkboxes, combo boxes and buttons. These are
+    // MSVC linker arguments; the GNU linker rejects them, so a GNU build links
+    // without the manifest and shows classic controls.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bins=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        );
+    } else {
+        println!("cargo:warning=not an MSVC target: the setup is built without its common-controls manifest");
+    }
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     embed(&out, "wdock.exe", "WDOCK_EXE", &manifest.join("../../target/release/wdock.exe"));
