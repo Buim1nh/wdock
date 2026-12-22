@@ -5,6 +5,7 @@
 //! Nothing renders unless a window is invalidated: there is no frame loop.
 
 use std::mem::ManuallyDrop;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -30,7 +31,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIDevice3, IDXGIFactory2, IDXGISurface, IDXGISwapChain1,
 };
 use windows::core::{Interface, Result};
 
@@ -76,6 +77,21 @@ impl Gfx {
     pub fn brush(&self, color: D2D1_COLOR_F) -> Result<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&color, None) }
     }
+
+    /// Gives back what a closed popup leaves behind: Direct2D's texture cache
+    /// and the buffers WARP keeps in our process for reuse, which stay
+    /// committed until something asks for them (over 10 MB after a large
+    /// popup). The next frame allocates what it needs again.
+    pub fn trim(&self) {
+        unsafe {
+            if let Ok(device) = self.dc.GetDevice() {
+                device.ClearResources(0);
+            }
+            if let Ok(device) = self.d3d.cast::<IDXGIDevice3>() {
+                device.Trim();
+            }
+        }
+    }
 }
 
 /// WARP rasterises on the CPU. Our surfaces are small and only redrawn on
@@ -118,6 +134,13 @@ fn create_d3d_device(renderer: Renderer) -> Result<ID3D11Device> {
         }
     }
     Err(last_err.unwrap_or_else(windows::core::Error::empty))
+}
+
+/// Where the time of one frame went, for the log when a frame is slow.
+pub struct FrameTimes {
+    pub record: Duration,
+    pub rasterise: Duration,
+    pub present: Duration,
 }
 
 /// A window's composition swap chain.
@@ -170,7 +193,7 @@ impl Surface {
     }
 
     /// Clears to transparent, runs `paint`, then presents.
-    pub fn draw(&self, gfx: &Gfx, paint: impl FnOnce(&ID2D1DeviceContext)) -> Result<()> {
+    pub fn draw(&self, gfx: &Gfx, paint: impl FnOnce(&ID2D1DeviceContext)) -> Result<FrameTimes> {
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -181,6 +204,7 @@ impl Surface {
             bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             colorContext: ManuallyDrop::new(None),
         };
+        let started = Instant::now();
         unsafe {
             let buffer: IDXGISurface = self.swapchain.GetBuffer(0)?;
             let target = gfx.dc.CreateBitmapFromDxgiSurface(&buffer, Some(&props))?;
@@ -188,10 +212,20 @@ impl Surface {
             gfx.dc.BeginDraw();
             gfx.dc.Clear(Some(&D2D1_COLOR_F::default()));
             paint(&gfx.dc);
+            let recorded = started.elapsed();
             let ended = gfx.dc.EndDraw(None, None);
             gfx.dc.SetTarget(None::<&ID2D1Image>);
             ended?;
-            self.swapchain.Present(1, DXGI_PRESENT(0)).ok()
+            let rasterised = started.elapsed();
+            // Interval 0: a newer frame replaces the queued one instead of
+            // waiting for DWM to show it, so a busy compositor holds up the UI
+            // thread less. DWM still composes, so nothing tears.
+            self.swapchain.Present(0, DXGI_PRESENT(0)).ok()?;
+            Ok(FrameTimes {
+                record: recorded,
+                rasterise: rasterised - recorded,
+                present: started.elapsed() - rasterised,
+            })
         }
     }
 }
@@ -206,4 +240,59 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
 
 pub fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
     D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::memory;
+    use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+    use windows::Win32::Graphics::Direct2D::{D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap1, D2D1_BITMAP_OPTIONS, D2D1_BITMAP_OPTIONS_NONE};
+
+    fn bitmap(gfx: &Gfx, side: u32, options: D2D1_BITMAP_OPTIONS, pixels: Option<&[u8]>) -> ID2D1Bitmap1 {
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: options,
+            colorContext: ManuallyDrop::new(None),
+        };
+        let size = D2D_SIZE_U { width: side, height: side };
+        unsafe { gfx.dc.CreateBitmap(size, pixels.map(|p| p.as_ptr().cast()), side * 4, &props) }.unwrap()
+    }
+
+    /// What a popup does: draw icons and shapes into a buffer of its own.
+    fn draw_popup(gfx: &Gfx) {
+        let target = bitmap(gfx, 1024, D2D1_BITMAP_OPTIONS_TARGET, None);
+        let pixels = vec![128u8; 256 * 256 * 4];
+        let icons: Vec<_> = (0..40).map(|_| bitmap(gfx, 256, D2D1_BITMAP_OPTIONS_NONE, Some(&pixels))).collect();
+        unsafe {
+            gfx.dc.SetTarget(&target);
+            gfx.dc.BeginDraw();
+            for (i, icon) in icons.iter().enumerate() {
+                let x = i as f32 * 20.0;
+                gfx.dc.DrawBitmap(icon, Some(&rect(x, 0.0, x + 64.0, 64.0)), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            }
+            let brush = gfx.brush(rgba(255, 255, 255, 1.0)).unwrap();
+            gfx.dc.FillRoundedRectangle(&rounded(rect(10.0, 100.0, 900.0, 900.0), 12.0), &brush);
+            let ended = gfx.dc.EndDraw(None, None);
+            gfx.dc.SetTarget(None::<&ID2D1Image>);
+            ended.unwrap();
+        }
+    }
+
+    #[test]
+    fn trimming_returns_a_closed_popups_memory_and_drawing_still_works() {
+        let gfx = Gfx::new(Renderer::Software).unwrap();
+        for _ in 0..3 {
+            draw_popup(&gfx);
+        }
+        let closed = memory::private_bytes();
+        gfx.trim();
+        let trimmed = memory::private_bytes();
+        eprintln!("closed {:.1} MB, trimmed {:.1} MB", closed as f64 / 1048576.0, trimmed as f64 / 1048576.0);
+        // Other tests allocate meanwhile, hence far less than the ~10 MB seen alone.
+        assert!(trimmed + 3 * 1024 * 1024 < closed, "closed {closed}, trimmed {trimmed}");
+        draw_popup(&gfx);
+    }
 }

@@ -68,6 +68,8 @@ pub struct WindowModel {
     clock: u64,
     wic: Option<IWICImagingFactory>,
     icon_px: u32,
+    /// The startup scan reads cached icons at once, so the first frame has them.
+    scanning: bool,
     /// Bumped whenever the pinned list changes, since entries refer to it by index.
     pins_revision: u64,
     /// An app just opened from a per-monitor dock, whose window belongs there.
@@ -85,6 +87,9 @@ struct Placement {
 
 /// Long enough for a cold start of a heavy app.
 const PLACEMENT_WINDOW: Duration = Duration::from_secs(20);
+/// Starting to track one window normally takes well under a millisecond;
+/// slower than this, the log names the step that stalled the UI thread.
+const SLOW_TRACK: Duration = Duration::from_millis(50);
 
 fn hidden_path() -> PathBuf {
     crate::paths::local_dir().join("hidden.txt")
@@ -139,6 +144,7 @@ impl WindowModel {
             clock: 0,
             wic: None,
             icon_px: 0,
+            scanning: false,
             pins_revision: 0,
             placement: None,
         }
@@ -171,11 +177,13 @@ impl WindowModel {
         }
         // EnumWindows is top-to-bottom in z-order; insert bottom-up so the
         // topmost window ends up most recent.
+        self.scanning = true;
         for hwnd in found.into_iter().rev() {
             if self.refresh(hwnd) {
                 self.touch(hwnd);
             }
         }
+        self.scanning = false;
         let foreground = unsafe { GetForegroundWindow() };
         self.set_foreground(foreground);
         log::info!("tracking {} window(s) in {} running app(s)", self.windows.len(), self.apps.len());
@@ -223,11 +231,20 @@ impl WindowModel {
             }
             (Some(_), false) => self.remove(hwnd),
             (None, true) => {
+                let started = Instant::now();
                 let identity = Identity::of_window(hwnd);
+                let identified = started.elapsed();
                 log::debug!("track {:?} \"{}\" {:?}", hwnd.0, wininfo::title(hwnd), identity);
                 let monitor = self.place(hwnd, &identity).unwrap_or_else(|| wininfo::monitor(hwnd));
                 let badge = badge_of(&wininfo::title(hwnd));
+                let placed = started.elapsed();
+                let exe = identity.exe.clone();
                 self.insert(TrackedWindow { hwnd, identity, monitor, last_active: 0, flashing: false, badge });
+                let total = started.elapsed();
+                if total > SLOW_TRACK {
+                    log::warn!("tracking a new window of {exe} took {total:?} (identity {identified:?}, title and monitor {:?}, name and icon {:?})",
+                        placed - identified, total - placed);
+                }
                 true
             }
             (None, false) => false,
@@ -245,21 +262,27 @@ impl WindowModel {
         self.windows.push(window);
     }
 
-    /// The cached name and icon, else a placeholder now and the real ones
-    /// from the lookup thread: this runs on the UI thread, and a first-time
-    /// shell lookup there delayed every click meanwhile.
+    /// A placeholder now and the real name and icon from the lookup thread:
+    /// this runs on the UI thread, and a first-time shell lookup there delayed
+    /// every click meanwhile. Reading the disk cache is left to that thread
+    /// too, since an app's window appears while its start keeps the disk busy.
     fn app_info(&mut self, identity: &Identity, first_seen: u64) -> AppInfo {
         let Some(wic) = self.wic.as_ref() else {
             return AppInfo::placeholder(identity, first_seen);
         };
-        if let Some(hit) = AppInfo::cached(wic, identity, self.icon_px, first_seen) {
-            return hit;
-        }
+        if self.scanning
+            && let Some(hit) = AppInfo::cached(wic, identity, self.icon_px, first_seen) {
+                return hit;
+            }
         let key = identity.key();
-        if AppInfo::can_look_up(identity)
-            && (self.looking_up.contains(&key) || app_lookup::request(identity.clone(), self.icon_px))
-        {
+        // Also for a process we may not query ("hwnd:..."): the shell still
+        // has a generic icon for it, but took up to 360 ms to say so.
+        if self.looking_up.contains(&key) || app_lookup::request(identity.clone(), self.icon_px) {
             self.looking_up.insert(key);
+            return AppInfo::placeholder(identity, first_seen);
+        }
+        // No lookup thread: a generic icon is not worth stalling for.
+        if !AppInfo::can_look_up(identity) {
             return AppInfo::placeholder(identity, first_seen);
         }
         let started = std::time::Instant::now();
@@ -595,7 +618,10 @@ impl WindowModel {
             let key = identity.key();
             if !self.pinned.iter().any(|p| p.matches(&identity)) && !self.apps.contains_key(&key) {
                 self.clock += 1;
-                let info = self.app_info(&identity, self.clock);
+                // The icon is on screen already: read it back at once rather
+                // than blink through a placeholder.
+                let cached = self.wic.as_ref().and_then(|wic| AppInfo::cached(wic, &identity, self.icon_px, self.clock));
+                let info = cached.unwrap_or_else(|| self.app_info(&identity, self.clock));
                 self.apps.insert(key, info);
             }
         }
@@ -721,6 +747,24 @@ mod tests {
         let found = app_lookup::Found { identity: gone, icon_px: model.icon_px, name: "Gone".into(), launch: String::new(), pixels: None };
         assert!(!model.apply_lookups(vec![found]));
         assert!(model.looking_up.is_empty());
+    }
+
+    #[test]
+    fn new_windows_are_looked_up_off_the_ui_thread() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let mut model = model_with(vec![], &[]);
+        model.wic = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok();
+        assert!(model.wic.is_some());
+        // An ordinary program, and a process we may not query.
+        for (n, exe) in [(1, r"c:\windows\system32\notepad.exe"), (2, "hwnd:40408")] {
+            let id = identity(None, exe);
+            model.insert(TrackedWindow {
+                hwnd: hwnd(n), identity: id.clone(), monitor: HMONITOR::default(), last_active: 0, flashing: false, badge: None,
+            });
+            assert!(model.looking_up.contains(&id.key()), "{exe} was not handed to the lookup thread");
+            assert!(model.apps[&id.key()].icon.is_none(), "{exe} was resolved on the calling thread");
+        }
     }
 
     #[test]
