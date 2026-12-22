@@ -1,3 +1,4 @@
+pub mod app_versions;
 pub mod appbar;
 pub mod bookmarks;
 pub mod clipboard;

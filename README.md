@@ -284,6 +284,8 @@ To use the font in Windows itself, open wdock settings and click **Use font in W
 
 When no wdock pin list exists, wdock imports Windows taskbar pins in order and copies their shortcuts to its own data directory. Subsequent changes are saved only to `%LOCALAPPDATA%\wdock\pinned.txt`; they do not change Windows taskbar pins. If import fails, the configuration list is used temporarily and import is retried at the next start. The Windows interface used for the import is undocumented.
 
+Discord, Slack, GitHub Desktop and other apps that update into a new version folder keep their place in the dock. wdock pins them by their Start menu ID when they have one; a pin whose folder is gone moves to that ID, or to the newest folder of the same name. If the result is not clear, the pin is hidden for that run, stays in `pinned.txt` and the reason is logged.
+
 State and logs live in `%LOCALAPPDATA%\wdock\`:
 
 | File | Contents |

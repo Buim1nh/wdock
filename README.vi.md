@@ -280,6 +280,8 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 
 Khi chưa có danh sách ghim riêng, wdock nhập các app từ taskbar Windows theo thứ tự và sao chép shortcut vào thư mục dữ liệu của mình. Các thay đổi sau đó chỉ lưu vào `%LOCALAPPDATA%\wdock\pinned.txt`, không sửa taskbar Windows. Nếu nhập thất bại, wdock tạm dùng danh sách trong cấu hình và thử lại lần khởi động sau. Giao diện Windows dùng để nhập chưa được Microsoft công bố.
 
+Discord, Slack, GitHub Desktop và các app cập nhật bằng cách tạo thư mục phiên bản mới vẫn giữ nguyên chỗ trên dock. wdock ghim chúng theo ID trong Start menu nếu có; khi thư mục đã ghim không còn, ghim chuyển sang ID đó, hoặc sang thư mục cùng kiểu tên có phiên bản mới nhất. Nếu kết quả không rõ ràng, ghim tạm ẩn trong lần chạy đó, vẫn nằm trong `pinned.txt`, và lý do được ghi vào log.
+
 Trong **wdock settings**, chọn **Dock hover** để đổi giữa phóng to và Glass; dùng dấu −/+ ở **Icon size** và **Hover size** để chỉnh kích thước. Đơn vị là pixel độc lập DPI (Windows scale được áp dụng theo từng màn hình). Icon thường từ 16–96, icon khi hover tối đa 192 và không quá 3 lần kích thước thường. `hover_size` chỉ có tác dụng trong chế độ phóng to; khi chưa đặt, `magnification` cũ vẫn được tôn trọng.
 
 Dữ liệu và log nằm trong `%LOCALAPPDATA%\wdock\`:
