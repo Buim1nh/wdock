@@ -123,6 +123,7 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
 - **Launcher:** fuzzy search over installed apps (Win32 and Store) and Settings pages. It also:
   - **Calculates:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter copies the result.
   - **Converts units and bases:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Length, mass, time, data, volume, speed, area and temperature.
+  - **Sets timers:** `timer 10m`, `timer 1h30`, `timer 90s`, `timer 25m tea` or `timer 15:30` (tomorrow if that time has passed), up to 7 days. The first result says how long and when it rings; Enter starts it. `timer` alone lists the running ones, soonest first; Enter on one cancels it. When a timer ends, Windows' notification sound plays and the Dynamic Island shows it with its label; with the island or its notices off, or the island open under the pointer, a card appears under the top bar instead. A timer that ends while the PC sleeps rings as soon as it wakes; one that ends behind a full-screen app waits until you leave it; one that ends on the lock screen sounds at once and shows again after you unlock. Timers are kept in `%LOCALAPPDATA%\wdock\timers.txt`: wdock must be running to ring, and one that ended while it was closed rings at the next start.
   - **Switches to open windows** whose title or app name matches.
   - **Finds files and folders** by name in recent items and your Desktop, Downloads, Documents, Pictures, Videos and Music (three folder levels deep). The list is made when the launcher opens and freed when it closes; nothing indexes in the background.
   - **Opens what you type:** a URL (`github.com`, `localhost:3000`) or a path (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
@@ -346,7 +347,7 @@ The source is in `crates/wdock/src`:
 | `ui/` | Direct2D bars, the dock, the island, popups, composition layers |
 | `platform/` | Win32 wrappers, the tray host, AppBars, window events |
 | `services/` | audio, network and Wi-Fi, power, brightness, media session, lyrics bridge, app index, icons |
-| `model/` | configuration, windows, tray, pins, search, Pomodoro, island file shelf |
+| `model/` | configuration, windows, tray, pins, search, Pomodoro, timers, island file shelf |
 
 Outside the crate: `crates/wdock-setup` (installer), `extensions/` (Spicetify lyrics bridge and the WDock Lyrics browser extension), `scripts/` (install, uninstall, Windows font). Coding agents should read [AGENTS.md](AGENTS.md) first.
 

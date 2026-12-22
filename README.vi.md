@@ -119,6 +119,7 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
 - **Launcher:** tìm gần đúng (fuzzy) trong các app đã cài (Win32 và Store) và các trang Settings. Ngoài ra:
   - **Tính toán:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter để copy kết quả.
   - **Đổi đơn vị và hệ số:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Độ dài, khối lượng, thời gian, dữ liệu, thể tích, tốc độ, diện tích và nhiệt độ.
+  - **Hẹn giờ:** `timer 10m`, `timer 1h30`, `timer 90s`, `timer 25m trà` hoặc `timer 15:30` (đã qua giờ đó thì là ngày mai), tối đa 7 ngày. Kết quả đầu tiên cho biết thời lượng và giờ kêu; Enter để bắt đầu. Gõ `timer` không kèm gì thì hiện các hẹn giờ đang chạy, sắp kêu nhất ở trên; Enter trên một mục để hủy. Hết giờ, âm báo của Windows vang lên và Dynamic Island hiện thông báo kèm nhãn; nếu tắt Island, tắt thông báo của Island hoặc đang mở Island dưới con trỏ thì một thẻ thông báo hiện dưới top bar. Hẹn giờ hết hạn lúc máy ngủ sẽ báo ngay khi máy thức; hết hạn khi có app toàn màn hình thì đợi tới lúc bạn thoát app đó; hết hạn ở màn hình khóa thì kêu ngay và hiện lại sau khi mở khóa. Các hẹn giờ được lưu trong `%LOCALAPPDATA%\wdock\timers.txt`: wdock phải đang chạy mới báo được, hẹn giờ hết hạn lúc wdock đã tắt sẽ báo ở lần mở kế tiếp.
   - **Chuyển tới cửa sổ đang mở** khớp theo tiêu đề hoặc tên app.
   - **Tìm file và thư mục** theo tên trong mục gần đây (Recent) và các thư mục Desktop, Downloads, Documents, Pictures, Videos, Music (sâu ba cấp). Danh sách được lập khi mở launcher và giải phóng khi đóng; không có gì chạy nền để lập chỉ mục.
   - **Mở thẳng thứ bạn gõ:** URL (`github.com`, `localhost:3000`) hoặc đường dẫn (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
@@ -344,7 +345,7 @@ Mã nguồn nằm trong `crates/wdock/src`:
 | `ui/` | các thanh Direct2D, dock, island, popup, lớp composition |
 | `platform/` | lớp bọc Win32, tray host, AppBar, sự kiện cửa sổ |
 | `services/` | âm thanh, mạng và Wi-Fi, nguồn, độ sáng, phiên media, bridge lời bài hát, chỉ mục app, icon |
-| `model/` | cấu hình, cửa sổ, khay, pin, tìm kiếm, Pomodoro, kệ file của Island |
+| `model/` | cấu hình, cửa sổ, khay, pin, tìm kiếm, Pomodoro, hẹn giờ, kệ file của Island |
 
 Ngoài crate: `crates/wdock-setup` (trình cài đặt), `extensions/` (bridge lời bài hát cho Spicetify và extension trình duyệt WDock Lyrics), `scripts/` (cài, gỡ, font Windows). Agent lập trình nên đọc [AGENTS.md](AGENTS.md) trước.
 

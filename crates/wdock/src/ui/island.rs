@@ -39,6 +39,7 @@ use windows_numerics::Matrix3x2;
 use crate::app;
 use crate::model::config::{IslandConfig, IslandStyle};
 use crate::model::pomodoro::{self, Phase, Pomodoro};
+use crate::model::timers::SHOW_MS;
 use crate::model::island_files;
 use crate::platform::island_drag;
 use crate::platform::monitors::Monitor;
@@ -70,6 +71,7 @@ const CMD_WORK_DONE: usize = 1;
 const CMD_BREAK_DONE: usize = 2;
 const CMD_REFRESH_APPEARANCE: usize = 3;
 const CMD_LYRICS_CHANGED: usize = 4;
+const CMD_TIMER_DONE: usize = 5;
 
 const FRAME_MS: u32 = 15;
 const EQ_MS: u32 = 150;
@@ -111,6 +113,10 @@ struct Shared {
     pomodoro: Pomodoro,
     lengths: (u32, u32),
     views: Vec<HWND>,
+    /// The finished timer a view takes with `CMD_TIMER_DONE`.
+    timer_text: String,
+    /// Every view could show it.
+    timer_shown: bool,
 }
 
 thread_local! {
@@ -140,7 +146,7 @@ pub fn configure(config: &IslandConfig) {
         None => {
             // The lengths picked on the island win over the config defaults.
             let saved = std::fs::read_to_string(saved_path()).map_or(lengths, |text| pomodoro::parse_saved(&text, lengths));
-            *shared = Some(Shared { pomodoro: Pomodoro::new(saved.0, saved.1), lengths, views: Vec::new() });
+            *shared = Some(Shared { pomodoro: Pomodoro::new(saved.0, saved.1), lengths, views: Vec::new(), timer_text: String::new(), timer_shown: false });
         }
     });
 }
@@ -216,6 +222,20 @@ pub fn pomodoro_due() {
         bar::command(hwnd, if phase == Phase::Work { CMD_WORK_DONE } else { CMD_BREAK_DONE });
     }
     notify_views();
+}
+
+/// Shows a finished launcher timer. False when an island could not (notices
+/// off, or expanded under the pointer) or there is none.
+pub fn timer_done(text: &str) -> bool {
+    let views = shared(|s| {
+        s.timer_text = text.to_owned();
+        s.timer_shown = !s.views.is_empty();
+        s.views.clone()
+    });
+    for hwnd in views.unwrap_or_default() {
+        bar::command(hwnd, CMD_TIMER_DONE);
+    }
+    shared(|s| s.timer_shown).unwrap_or(false)
 }
 
 /// The media snapshot changed (`WM_APP_MEDIA`).
@@ -967,6 +987,10 @@ impl Island {
         if self.suspended {
             return;
         }
+        // Waking up brings network and power notices; they must not replace a timer's.
+        if notice.glyph != GLYPH_TIMER && self.notice.as_ref().is_some_and(|n| n.glyph == GLYPH_TIMER) {
+            return;
+        }
         self.notice = Some(notice);
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE_MS, None) };
     }
@@ -1132,6 +1156,17 @@ impl View for Island {
                 self.animate();
                 notify_views();
                 return true;
+            }
+            CMD_TIMER_DONE => {
+                if !self.notices || self.hovered || self.suspended {
+                    shared(|s| s.timer_shown = false);
+                    return false;
+                }
+                let text = shared(|s| s.timer_text.clone()).unwrap_or_default();
+                self.show_notice(Notice { glyph: GLYPH_TIMER, text, level: None, visual: NoticeVisual::Standard });
+                unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, SHOW_MS, None) };
+                self.animate();
+                return false;
             }
             CMD_WORK_DONE | CMD_BREAK_DONE => {}
             _ => return false,
