@@ -19,6 +19,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -29,9 +30,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW,
     GetForegroundWindow, GetMessageW, KillTimer, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE,
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SetTimer,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY,
-    WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER, WNDCLASSW,
+    WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{Result, w};
@@ -55,7 +57,7 @@ use crate::platform::virtual_desktops;
 use crate::services::apps_index::{self, WM_APP_INDEX};
 use crate::services::media::{self, WM_APP_MEDIA};
 use crate::services::privacy::{self, WM_APP_PRIVACY};
-use crate::services::{self, WM_APP_STATUS};
+use crate::services::{self, WM_APP_STATUS, timers};
 use crate::ui::backdrop::Corners;
 use crate::ui::bar::{self, BarSpec};
 use crate::ui::dock;
@@ -91,6 +93,8 @@ const WM_APP_LOOKUP: u32 = WM_APP + 41;
 /// The pointer reached the bottom edge of another monitor (dock follow mode);
 /// lParam is that monitor.
 const WM_APP_DOCK_FOLLOW: u32 = WM_APP + 42;
+/// Something may have ended, hidden or uncovered a launcher timer.
+const WM_APP_TIMERS: u32 = WM_APP + 43;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
 /// Any message handled slower than this delays clicks on the bars, tray
@@ -102,6 +106,7 @@ const TIMER_POMODORO: usize = 4;
 const TIMER_APPBAR: usize = 5;
 const TIMER_PORTAL: usize = 6;
 const TIMER_LEAVE_GAME: usize = 7;
+const TIMER_TIMERS: usize = 8;
 /// A game switching display modes briefly stops covering its monitor. Bars
 /// shown in that gap knock it out of exclusive full screen, so while the same
 /// process stays in front, leaving game mode waits this long and checks again.
@@ -178,18 +183,32 @@ pub fn recheck_fullscreen() {
     post_main(WM_APP_FULLSCREEN);
 }
 
+/// Looks at the launcher's timers once the current message is done.
+pub fn check_timers() {
+    post_main(WM_APP_TIMERS);
+}
+
 /// Arms (or with `None` cancels) the one-shot timer for the Pomodoro phase end.
 pub fn schedule_pomodoro(delay_ms: Option<u32>) {
+    schedule(TIMER_POMODORO, delay_ms);
+}
+
+/// The same for the launcher timer that ends first.
+pub fn schedule_timers(delay_ms: Option<u32>) {
+    schedule(TIMER_TIMERS, delay_ms);
+}
+
+fn schedule(id: usize, delay_ms: Option<u32>) {
     let hwnd = main_hwnd();
     if hwnd.is_invalid() {
         return;
     }
     match delay_ms {
         Some(ms) => unsafe {
-            SetTimer(Some(hwnd), TIMER_POMODORO, ms, None);
+            SetTimer(Some(hwnd), id, ms, None);
         },
         None => unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER_POMODORO);
+            let _ = KillTimer(Some(hwnd), id);
         },
     }
 }
@@ -356,6 +375,7 @@ impl Shell {
         }
         self.create_dock_triggers(&monitors);
         check_appbars_later();
+        timers::bars_rebuilt();
     }
 
     /// Game mode: while a full-screen app is in front, the bars on its monitor
@@ -408,6 +428,7 @@ impl Shell {
         self.fullscreen = monitor;
         self.sync_dock_triggers();
         popup::set_game_mode(monitor.is_some());
+        check_timers();
         if monitor.is_none() {
             if std::mem::take(&mut self.deferred_rebuild) {
                 log::info!("running the rebuild held back during game mode");
@@ -698,9 +719,14 @@ pub fn run(mode: Mode) -> Result<()> {
         }
     }
 
+    if let Err(err) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {
+        log::warn!("cannot follow the lock screen; a timer ending there only makes a sound: {err}");
+    }
+
     let config = config::load();
     wininfo::set_game_rules(&config.game_mode);
     register_hotkeys(hwnd)?;
+    timers::load();
     window_model::restore_orphans();
     let max_scale = monitors::enumerate().iter().map(|m| m.scale).fold(1.0, f32::max);
     let pinned = pins::load_or_import(&config.dock.pinned);
@@ -1045,6 +1071,26 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             island::pomodoro_due();
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_TIMERS => {
+            timers::check();
+            LRESULT(0)
+        }
+        WM_APP_TIMERS => {
+            timers::check();
+            LRESULT(0)
+        }
+        WM_TIMECHANGE => {
+            timers::clock_changed();
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            match wparam.0 as u32 {
+                WTS_SESSION_LOCK => timers::set_locked(true),
+                WTS_SESSION_UNLOCK => timers::set_locked(false),
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_APP_INDEX => {
             apps_index::receive();
             LRESULT(0)
@@ -1059,6 +1105,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
+            // Waking up: a timer may have ended during sleep. Modern Standby does
+            // not always announce a resume, so look on every power event.
+            check_timers();
             if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC {
                 // DDC/CI probing talks to the monitors; a game resumed in
                 // full screen may be switching their mode. Probe once it leaves.
@@ -1191,6 +1240,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             clipboard::stop(hwnd);
             unregister_hotkeys(hwnd);
             let _ = unsafe { DeregisterShellHookWindow(hwnd) };
+            let _ = unsafe { WTSUnRegisterSessionNotification(hwnd) };
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }

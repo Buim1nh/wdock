@@ -11,6 +11,7 @@ pub mod pomodoro;
 pub mod quick;
 pub mod search;
 pub mod shortcuts;
+pub mod timers;
 pub mod tray;
 pub mod tray_hidden;
 pub mod windows;
