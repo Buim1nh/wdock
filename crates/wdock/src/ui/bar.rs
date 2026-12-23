@@ -32,6 +32,9 @@ use crate::ui::theme::Theme;
 
 const CLASS_NAME: PCWSTR = w!("wdock.Bar");
 const WM_MOUSELEAVE: u32 = 0x02A3;
+/// A frame normally takes about a millisecond; slower than this, the log says
+/// which part of it held the UI thread.
+const SLOW_FRAME: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub struct PaintCx<'a> {
     pub dc: &'a ID2D1DeviceContext,
@@ -356,10 +359,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_NCDESTROY => {
                 let state = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut BarState;
                 if !state.is_null() {
-                    let popup = (*state).activate;
+                    let popup = (*state).activate.then(|| (*state).gfx.clone());
                     drop(Box::from_raw(state));
-                    // A closed popup leaves freed blocks; give the pages back.
-                    if popup {
+                    // A closed popup leaves graphics buffers and freed blocks;
+                    // give the pages back.
+                    if let Some(gfx) = popup {
+                        gfx.trim();
                         crate::platform::memory::trim("a popup closed");
                     }
                 }
@@ -555,10 +560,17 @@ fn paint(hwnd: HWND, state: &mut BarState) {
             root,
         });
     });
-    if let Err(err) = drawn {
-        // Typically D2DERR_RECREATE_TARGET / device removed: rebuild the GPU objects.
-        log::error!("render failed: {err}");
-        request_rebuild(RebuildReason::DeviceLost);
+    match drawn {
+        Ok(times) if times.record + times.rasterise + times.present > SLOW_FRAME => {
+            log::warn!("drawing a {}x{} window took long: views {:?}, rasterising {:?}, handing it to DWM {:?}",
+                client.right - client.left, client.bottom - client.top, times.record, times.rasterise, times.present);
+        }
+        Ok(_) => {}
+        Err(err) => {
+            // Typically D2DERR_RECREATE_TARGET / device removed: rebuild the GPU objects.
+            log::error!("render failed: {err}");
+            request_rebuild(RebuildReason::DeviceLost);
+        }
     }
 }
 
