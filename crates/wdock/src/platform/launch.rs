@@ -14,6 +14,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::core::{BSTR, Interface, PCWSTR, Result, w};
 
+use super::app_versions;
+
 /// Opens a path, URI or `shell:AppsFolder\<AUMID>` without blocking the UI thread.
 pub fn open(target: &str) {
     launch(target, false);
@@ -23,6 +25,7 @@ pub fn open(target: &str) {
 pub fn supports_elevation(target: &str) -> bool {
     std::path::Path::new(target).extension().and_then(|value| value.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("lnk"))
+        || app_versions::is_squirrel_target(target)
 }
 
 pub fn open_as_admin(target: &str) {
@@ -43,6 +46,7 @@ fn launch_with(target: &str, parameters: &str, elevate: bool) {
     let parameters = parameters.to_owned();
     let spawned = thread::Builder::new().name("launch".into()).spawn(move || {
         let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok() };
+        let target = current(target, elevate);
         let launched = in_explorer(&target, &parameters, elevate).or_else(|err| {
             log::warn!("explorer could not open {target}, launching directly: {err}");
             directly(&target, &parameters, elevate)
@@ -56,6 +60,13 @@ fn launch_with(target: &str, parameters: &str, elevate: bool) {
     if let Err(err) = spawned {
         log::error!("could not spawn launch thread: {err}");
     }
+}
+
+/// Where `target` is now: an app that updated itself while wdock runs has
+/// left the path it was pinned with. Elevation needs the program itself.
+fn current(target: String, elevate: bool) -> String {
+    let program = (elevate && app_versions::is_squirrel_target(&target)).then(|| app_versions::program_of(&target)).flatten();
+    program.or_else(|| app_versions::Finder::new().relocate(&target)).unwrap_or(target)
 }
 
 /// Runs the target inside explorer. A direct ShellExecute makes every app a
@@ -162,6 +173,7 @@ mod tests {
     fn elevation_option_is_limited_to_executables_and_shortcuts() {
         assert!(super::supports_elevation(r"C:\Apps\Editor.EXE"));
         assert!(super::supports_elevation(r"C:\Apps\Editor.lnk"));
+        assert!(super::supports_elevation(r"shell:AppsFolder\com.squirrel.Example.Example"));
         assert!(!super::supports_elevation("ms-settings:"));
         assert!(!super::supports_elevation(r"shell:AppsFolder\Example.App!Main"));
     }

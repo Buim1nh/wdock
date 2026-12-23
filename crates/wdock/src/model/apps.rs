@@ -14,8 +14,9 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 use windows::core::{HSTRING, Interface};
 
+use crate::model::pins;
 use crate::paths;
-use crate::platform::wininfo;
+use crate::platform::{app_versions, wininfo};
 use crate::services::{icon_cache, icons};
 
 const APPS_FOLDER: &str = r"shell:appsfolder\";
@@ -65,8 +66,8 @@ impl Pinned {
     pub fn matches(&self, identity: &Identity) -> bool {
         self.aumid.as_ref().is_some_and(|a| identity.aumid.as_ref() == Some(a))
             || self.exe.as_ref().is_some_and(|e| *e == identity.exe)
-            || (self.aumid.as_deref().is_some_and(|a| a.starts_with("com.squirrel."))
-                && self.exe.as_ref().is_some_and(|e| squirrel_version_match(e, &identity.exe)))
+            // The app may have updated itself since it was pinned.
+            || self.exe.as_ref().is_some_and(|e| app_versions::same_app(e, &identity.exe, self.aumid.as_deref()))
     }
 
     pub fn resolve(wic: &IWICImagingFactory, target: &str, icon_px: u32) -> Option<Self> {
@@ -77,6 +78,7 @@ impl Pinned {
             Ok(item) => item,
             Err(err) => {
                 log::warn!("skipping pinned item {target}: {err}");
+                pins::keep_skipped(target);
                 return None;
             }
         };
@@ -113,18 +115,6 @@ impl Pinned {
         }
         Some(Self { target: target.to_owned(), name, aumid, exe, icon })
     }
-}
-
-/// Squirrel shortcuts can point to app.exe while the running executable is
-/// in the application's app-<version> child directory.
-fn squirrel_version_match(pinned: &str, running: &str) -> bool {
-    let Some((parent, filename)) = pinned.rsplit_once('\\') else { return false; };
-    let Some(rest) = running.strip_prefix(parent).and_then(|s| s.strip_prefix("\\app-")) else { return false; };
-    let Some((version, running_name)) = rest.split_once('\\') else { return false; };
-    !version.is_empty()
-        && version.bytes().next().is_some_and(|b| b.is_ascii_digit())
-        && version.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        && filename == running_name
 }
 
 /// Name, icon and launch target for an app that is running but not pinned.
@@ -190,7 +180,9 @@ impl AppInfo {
         }
         let icon = icons::load(wic, &identity.exe, icon_px).ok().map(|i| i.image);
         let name = wininfo::file_description(&identity.exe).unwrap_or(fallback_name);
-        Self { name, icon, launch: identity.exe.clone(), first_seen }
+        // What pinning it would save, so it should outlive the app's next update.
+        let launch = app_versions::Finder::new().durable(&identity.exe).unwrap_or_else(|| identity.exe.clone());
+        Self { name, icon, launch, first_seen }
     }
 }
 
@@ -203,6 +195,8 @@ fn fallback_name(identity: &Identity) -> String {
 fn cache_key(identity: &Identity) -> Option<String> {
     (!identity.exe.starts_with("hwnd:")).then(|| match &identity.aumid {
         Some(aumid) => format!("aumid:{aumid}"),
+        // Entries under the plain path, from before 0.9.2, launch that path.
+        None if app_versions::is_versioned(&identity.exe) => format!("versioned:{}", identity.exe),
         None => identity.exe.clone(),
     })
 }
@@ -255,5 +249,13 @@ mod tests {
         assert!(!pin.matches(&window(r"c:\users\a\other\app-1.0\discord.exe")));
         assert!(!pin.matches(&window(r"c:\users\a\discord\app-backup\discord.exe")));
         assert!(!pinned(None, pin.exe.as_deref()).matches(&window(r"c:\users\a\discord\app-1.0\discord.exe")));
+    }
+
+    #[test]
+    fn pin_by_path_still_matches_after_the_app_updates() {
+        let pin = pinned(None, Some(r"c:\users\a\appdata\local\discord\phoenix-2.0.101321\discord.exe"));
+        let window = |exe: &str| Identity { aumid: None, exe: exe.into() };
+        assert!(pin.matches(&window(r"c:\users\a\appdata\local\discord\phoenix-2.0.101989\discord.exe")));
+        assert!(!pin.matches(&window(r"c:\users\a\appdata\local\slack\app-4.1.0\slack.exe")));
     }
 }
