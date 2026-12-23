@@ -218,6 +218,64 @@ fn descendants(root: u32) -> Vec<u32> {
     found
 }
 
+/// The process of the app that `pid` works for. WebView2 plays an app's sound
+/// from its own `msedgewebview2.exe` processes, all with the same path, so go
+/// up to the program that started them.
+pub fn app_process(pid: u32) -> u32 {
+    if !is_webview(&process_name(pid)) {
+        return pid;
+    }
+    let started = |pid: u32| {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let time = created(handle);
+        let _ = unsafe { CloseHandle(handle) };
+        time
+    };
+    webview_host(pid, &process_table(), process_name, started)
+}
+
+fn is_webview(name: &str) -> bool {
+    name.eq_ignore_ascii_case("msedgewebview2.exe")
+}
+
+/// `pid` itself when the host exited or a Windows service started the view.
+fn webview_host(pid: u32, table: &[(u32, u32)], name: impl Fn(u32) -> String, started: impl Fn(u32) -> Option<u64>) -> u32 {
+    let mut at = pid;
+    for _ in 0..8 {
+        let Some(&(_, parent)) = table.iter().find(|(p, _)| *p == at) else { return pid };
+        // A reused id: a real parent never starts after its child.
+        if started(parent).zip(started(at)).is_none_or(|(p, c)| p > c) { return pid; }
+        let parent_name = name(parent);
+        if !is_webview(&parent_name) {
+            return if parent_name.is_empty() || parent_name.eq_ignore_ascii_case("svchost.exe") { pid } else { parent };
+        }
+        at = parent;
+    }
+    pid
+}
+
+#[cfg(test)]
+mod webview_tests {
+    use super::webview_host;
+
+    #[test]
+    fn sound_of_a_web_view_belongs_to_the_app_that_hosts_it() {
+        let table = [(10, 4), (20, 10), (21, 20), (30, 5), (31, 30), (40, 99), (50, 60)];
+        let name = |pid| match pid {
+            10 => "Teams.exe",
+            5 => "svchost.exe",
+            60 => "Late.exe",
+            20 | 21 | 30 | 31 | 40 | 50 => "msedgewebview2.exe",
+            _ => "",
+        }.to_owned();
+        let started = |pid| match pid { 99 => None, 60 => Some(500), pid => Some(u64::from(pid)) };
+        assert_eq!(webview_host(21, &table, name, started), 10);
+        assert_eq!(webview_host(31, &table, name, started), 31, "started by a service");
+        assert_eq!(webview_host(40, &table, name, started), 40, "host is gone");
+        assert_eq!(webview_host(50, &table, name, started), 50, "parent id was reused");
+    }
+}
+
 fn terminate_child(pid: u32) {
     match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid) } {
         Ok(handle) => {

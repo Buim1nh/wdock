@@ -71,6 +71,8 @@ All screenshots are 1920×1080.
 - **Sound:** a volume slider, plus a list of the active outputs (speakers, headphones, HDMI, Bluetooth).
   - Clicking an output makes it the default for every role, and the slider follows it.
   - This uses the undocumented `IPolicyConfig` interface, as other output switchers do. If Windows refuses, the Sound settings page opens instead.
+  - **App volume** expands into the apps that have sound open on the default output, plus System sounds, each with a volume slider and a mute button. An app's sessions are merged into one row, and more than five rows scroll.
+  - The list follows apps that start or stop, changes made elsewhere (the Windows volume mixer, the app itself) and a new default output. wdock listens to these events only while the list is open; nothing polls.
 - **Microphone and camera:** adjust input level, mute/unmute and select the default microphone in Quick Settings. Camera preview uses wdock's theme, font and rounded controls, with keyboard navigation, an inline error state, a next-camera button and Windows camera settings. Closing the preview releases the camera; no capture runs in the background.
 - **Quick toggles:** Project (PC screen only, duplicate, extend, second screen only), Night light, Energy saver and Airplane mode. Each change runs on a worker and reports back; nothing polls while the panel is open.
 - **Display:** one brightness slider per screen that can be controlled, named after the monitor: the laptop panel through WMI, external monitors through DDC/CI. Monitors without DDC/CI show nothing. Screens are detected at start, on display changes and after resume (never polled), on a worker thread; dragging sends at most one write per 100 ms plus the final value.
