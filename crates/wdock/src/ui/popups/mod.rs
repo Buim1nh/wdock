@@ -1,3 +1,4 @@
+pub mod app_volume_panel;
 pub mod balloon;
 pub mod bluetooth_panel;
 pub mod calendar;

@@ -71,6 +71,8 @@ Tất cả ảnh có độ phân giải 1920×1080.
 - **Âm thanh:** thanh âm lượng và danh sách thiết bị phát đang hoạt động (loa, tai nghe, HDMI, Bluetooth).
   - Bấm vào một thiết bị để đặt nó làm mặc định cho mọi vai trò; thanh âm lượng chuyển theo thiết bị mới.
   - Tính năng dùng interface chưa công bố `IPolicyConfig` như các công cụ đổi thiết bị khác. Nếu Windows từ chối, trang Sound settings sẽ mở ra thay thế.
+  - **App volume** mở ra danh sách các app đang mở âm thanh trên thiết bị phát mặc định, kèm mục System sounds (âm thanh hệ thống); mỗi dòng có thanh âm lượng và nút tắt tiếng. Các phiên của cùng một app gộp thành một dòng, quá năm dòng thì cuộn.
+  - Danh sách tự cập nhật khi app mở hoặc tắt, khi âm lượng đổi từ nơi khác (volume mixer của Windows, chính app đó) và khi đổi thiết bị phát mặc định. wdock chỉ nghe các sự kiện này khi danh sách đang mở, không polling.
 - **Micro và camera:** chỉnh mức thu, tắt/bật và chọn micro mặc định trong Quick Settings. Cửa sổ xem thử camera dùng cùng màu nền, phông chữ và nút bo góc của wdock; hỗ trợ bàn phím, báo lỗi ngay trong cửa sổ, chuyển camera và mở cài đặt camera Windows. Đóng cửa sổ để giải phóng camera; không thu hình nền.
 - **Nút nhanh:** Project (chỉ màn hình PC, nhân bản, mở rộng, chỉ màn hình thứ hai), Night light, Energy saver và chế độ máy bay. Mỗi thao tác chạy trên luồng phụ rồi báo lại; panel mở cũng không polling.
 - **Màn hình:** mỗi màn hình điều khiển được có một thanh độ sáng, ghi tên màn hình: màn hình laptop qua WMI, màn hình ngoài qua DDC/CI. Màn hình không hỗ trợ DDC/CI thì không hiện. Việc dò màn hình chạy ở luồng riêng khi khởi động, khi đổi màn hình và sau khi thức dậy (không bao giờ dò định kỳ); khi kéo thanh chỉ ghi tối đa một lần mỗi 100 ms, cộng giá trị cuối khi thả.

@@ -1,6 +1,9 @@
 //! Default playback device volume through Core Audio. Changes made anywhere
 //! (keyboard keys, other apps) arrive through COM callbacks on a system
-//! thread; those only post a message to the UI thread.
+//! thread; those only post a message to the UI thread. Per-app volume is in
+//! `sessions`.
+
+pub mod sessions;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
