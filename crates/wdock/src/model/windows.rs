@@ -204,7 +204,14 @@ impl WindowModel {
                 _ => self.refresh(hwnd),
             };
         }
-        changed
+        changed | self.recover_foreground(|| unsafe { GetForegroundWindow() })
+    }
+
+    /// A window that takes the foreground and vanishes (a console flashing by)
+    /// hands it back without Windows sending another foreground event, so once
+    /// we have lost track, ask who is really in front.
+    fn recover_foreground(&mut self, actual: impl FnOnce() -> HWND) -> bool {
+        self.foreground.is_none() && self.set_foreground(actual())
     }
 
     pub fn set_flashing(&mut self, hwnd: HWND, flashing: bool) -> bool {
@@ -825,6 +832,24 @@ mod tests {
         let entries = model.entries(None);
         assert!(!entries[0].active);
         assert!(entries[1].active);
+    }
+
+    #[test]
+    fn foreground_handed_back_without_an_event_is_recovered() {
+        let mut model = model_with(vec![], &[(1, identity(None, "settings.exe"), 1), (2, identity(None, "console.exe"), 2)]);
+        model.foreground = Some(hwnd(2));
+        assert!(model.remove(hwnd(2)));
+        assert!(model.recover_foreground(|| hwnd(1)));
+        assert_eq!(model.foreground, Some(hwnd(1)));
+        assert!(model.entries(None)[0].active);
+    }
+
+    #[test]
+    fn known_foreground_is_not_asked_for_again() {
+        let mut model = model_with(vec![], &[(1, identity(None, "a.exe"), 1), (2, identity(None, "b.exe"), 2)]);
+        model.foreground = Some(hwnd(1));
+        assert!(!model.recover_foreground(|| unreachable!()));
+        assert_eq!(model.foreground, Some(hwnd(1)));
     }
 
     #[test]
