@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -67,9 +68,28 @@ pub struct WindowModel {
     clock: u64,
     wic: Option<IWICImagingFactory>,
     icon_px: u32,
+    /// The startup scan reads cached icons at once, so the first frame has them.
+    scanning: bool,
     /// Bumped whenever the pinned list changes, since entries refer to it by index.
     pins_revision: u64,
+    /// An app just opened from a per-monitor dock, whose window belongs there.
+    placement: Option<Placement>,
 }
+
+/// Apps open where Windows or their saved state says, often the primary
+/// monitor; a dock that shows only its monitor's windows would then never see
+/// the app it opened. The first matching window is carried to the dock.
+struct Placement {
+    source: EntrySource,
+    monitor: HMONITOR,
+    until: Instant,
+}
+
+/// Long enough for a cold start of a heavy app.
+const PLACEMENT_WINDOW: Duration = Duration::from_secs(20);
+/// Starting to track one window normally takes well under a millisecond;
+/// slower than this, the log names the step that stalled the UI thread.
+const SLOW_TRACK: Duration = Duration::from_millis(50);
 
 fn hidden_path() -> PathBuf {
     crate::paths::local_dir().join("hidden.txt")
@@ -124,7 +144,9 @@ impl WindowModel {
             clock: 0,
             wic: None,
             icon_px: 0,
+            scanning: false,
             pins_revision: 0,
+            placement: None,
         }
     }
 
@@ -155,11 +177,13 @@ impl WindowModel {
         }
         // EnumWindows is top-to-bottom in z-order; insert bottom-up so the
         // topmost window ends up most recent.
+        self.scanning = true;
         for hwnd in found.into_iter().rev() {
             if self.refresh(hwnd) {
                 self.touch(hwnd);
             }
         }
+        self.scanning = false;
         let foreground = unsafe { GetForegroundWindow() };
         self.set_foreground(foreground);
         log::info!("tracking {} window(s) in {} running app(s)", self.windows.len(), self.apps.len());
@@ -180,7 +204,14 @@ impl WindowModel {
                 _ => self.refresh(hwnd),
             };
         }
-        changed
+        changed | self.recover_foreground(|| unsafe { GetForegroundWindow() })
+    }
+
+    /// A window that takes the foreground and vanishes (a console flashing by)
+    /// hands it back without Windows sending another foreground event, so once
+    /// we have lost track, ask who is really in front.
+    fn recover_foreground(&mut self, actual: impl FnOnce() -> HWND) -> bool {
+        self.foreground.is_none() && self.set_foreground(actual())
     }
 
     pub fn set_flashing(&mut self, hwnd: HWND, flashing: bool) -> bool {
@@ -207,11 +238,20 @@ impl WindowModel {
             }
             (Some(_), false) => self.remove(hwnd),
             (None, true) => {
+                let started = Instant::now();
                 let identity = Identity::of_window(hwnd);
+                let identified = started.elapsed();
                 log::debug!("track {:?} \"{}\" {:?}", hwnd.0, wininfo::title(hwnd), identity);
-                let monitor = wininfo::monitor(hwnd);
+                let monitor = self.place(hwnd, &identity).unwrap_or_else(|| wininfo::monitor(hwnd));
                 let badge = badge_of(&wininfo::title(hwnd));
+                let placed = started.elapsed();
+                let exe = identity.exe.clone();
                 self.insert(TrackedWindow { hwnd, identity, monitor, last_active: 0, flashing: false, badge });
+                let total = started.elapsed();
+                if total > SLOW_TRACK {
+                    log::warn!("tracking a new window of {exe} took {total:?} (identity {identified:?}, title and monitor {:?}, name and icon {:?})",
+                        placed - identified, total - placed);
+                }
                 true
             }
             (None, false) => false,
@@ -229,21 +269,27 @@ impl WindowModel {
         self.windows.push(window);
     }
 
-    /// The cached name and icon, else a placeholder now and the real ones
-    /// from the lookup thread: this runs on the UI thread, and a first-time
-    /// shell lookup there delayed every click meanwhile.
+    /// A placeholder now and the real name and icon from the lookup thread:
+    /// this runs on the UI thread, and a first-time shell lookup there delayed
+    /// every click meanwhile. Reading the disk cache is left to that thread
+    /// too, since an app's window appears while its start keeps the disk busy.
     fn app_info(&mut self, identity: &Identity, first_seen: u64) -> AppInfo {
         let Some(wic) = self.wic.as_ref() else {
             return AppInfo::placeholder(identity, first_seen);
         };
-        if let Some(hit) = AppInfo::cached(wic, identity, self.icon_px, first_seen) {
-            return hit;
-        }
+        if self.scanning
+            && let Some(hit) = AppInfo::cached(wic, identity, self.icon_px, first_seen) {
+                return hit;
+            }
         let key = identity.key();
-        if AppInfo::can_look_up(identity)
-            && (self.looking_up.contains(&key) || app_lookup::request(identity.clone(), self.icon_px))
-        {
+        // Also for a process we may not query ("hwnd:..."): the shell still
+        // has a generic icon for it, but took up to 360 ms to say so.
+        if self.looking_up.contains(&key) || app_lookup::request(identity.clone(), self.icon_px) {
             self.looking_up.insert(key);
+            return AppInfo::placeholder(identity, first_seen);
+        }
+        // No lookup thread: a generic icon is not worth stalling for.
+        if !AppInfo::can_look_up(identity) {
             return AppInfo::placeholder(identity, first_seen);
         }
         let started = std::time::Instant::now();
@@ -318,10 +364,17 @@ impl WindowModel {
             let owner = wininfo::root_owner(hwnd);
             self.index(owner).map(|_| owner)
         };
+        let mut moved = false;
         if let Some(hwnd) = tracked {
             self.touch(hwnd);
+            // A single-instance app answers a launch by bringing its window forward.
+            if self.placement.is_some()
+                && let Some(i) = self.index(hwnd)
+                && let Some(monitor) = self.place(hwnd, &self.windows[i].identity.clone()) {
+                    moved = std::mem::replace(&mut self.windows[i].monitor, monitor) != monitor;
+            }
         }
-        std::mem::replace(&mut self.foreground, tracked) != tracked
+        (std::mem::replace(&mut self.foreground, tracked) != tracked) | moved
     }
 
     /// Dock entries, optionally limited to windows on one monitor. Pinned apps
@@ -401,6 +454,47 @@ impl WindowModel {
         }
     }
 
+    /// Re-reads every window's monitor. Monitor handles change when displays
+    /// come and go, and Windows moves windows off a removed monitor without
+    /// telling us, which would leave them on no dock.
+    pub fn refresh_monitors(&mut self) -> bool {
+        let mut changed = false;
+        for window in &mut self.windows {
+            let monitor = wininfo::monitor(window.hwnd);
+            changed |= std::mem::replace(&mut window.monitor, monitor) != monitor;
+        }
+        changed
+    }
+
+    /// The next window of `entry`'s app that opens or comes forward soon
+    /// belongs on `monitor`, the monitor of the dock it was opened from.
+    pub fn place_next_window(&mut self, entry: &Entry, monitor: HMONITOR) {
+        self.placement = Some(Placement { source: entry.source.clone(), monitor, until: Instant::now() + PLACEMENT_WINDOW });
+    }
+
+    /// Carries `hwnd` to the pending placement's monitor when it is that app's
+    /// window, ending the placement. Returns the window's monitor if it moved.
+    fn place(&mut self, hwnd: HWND, identity: &Identity) -> Option<HMONITOR> {
+        let placement = self.placement.as_ref()?;
+        if Instant::now() > placement.until {
+            self.placement = None;
+            return None;
+        }
+        let matches = match &placement.source {
+            EntrySource::Pinned(i) => self.pinned.get(*i).is_some_and(|p| p.matches(identity)),
+            EntrySource::Running(key) => identity.key() == *key,
+        };
+        if !matches {
+            return None;
+        }
+        let target = self.placement.take()?.monitor;
+        if wininfo::monitor(hwnd) == target || !wininfo::move_to_monitor(hwnd, target) {
+            return None;
+        }
+        log::info!("moved \"{}\" to the monitor of the dock it was opened from", wininfo::title(hwnd));
+        Some(wininfo::monitor(hwnd))
+    }
+
     /// Dock click / Win+number: launch when nothing is open, minimize the only
     /// active window, cycle when several are open, otherwise bring it forward.
     pub fn activate_entry(&mut self, entry: &Entry) {
@@ -411,7 +505,10 @@ impl WindowModel {
             return;
         };
         match self.foreground.filter(|fg| entry.active && entry.windows.contains(fg)) {
-            Some(fg) if entry.windows.len() == 1 => wininfo::minimize(fg),
+            // Windows can leave a minimized window as the foreground one when
+            // nothing else takes activation; a click then means "bring it back".
+            Some(fg) if entry.windows.len() == 1 && !wininfo::is_minimized(fg) => wininfo::minimize(fg),
+            Some(fg) if entry.windows.len() == 1 => self.focus(fg),
             Some(fg) => {
                 let i = entry.windows.iter().position(|&h| h == fg).unwrap_or(0);
                 self.focus(entry.windows[(i + 1) % entry.windows.len()]);
@@ -528,7 +625,10 @@ impl WindowModel {
             let key = identity.key();
             if !self.pinned.iter().any(|p| p.matches(&identity)) && !self.apps.contains_key(&key) {
                 self.clock += 1;
-                let info = self.app_info(&identity, self.clock);
+                // The icon is on screen already: read it back at once rather
+                // than blink through a placeholder.
+                let cached = self.wic.as_ref().and_then(|wic| AppInfo::cached(wic, &identity, self.icon_px, self.clock));
+                let info = cached.unwrap_or_else(|| self.app_info(&identity, self.clock));
                 self.apps.insert(key, info);
             }
         }
@@ -556,6 +656,7 @@ impl WindowModel {
 
     fn save_pins(&mut self) {
         self.pins_revision += 1;
+        self.placement = None;
         let targets: Vec<String> = self.pinned.iter().map(|p| p.target.clone()).collect();
         crate::model::pins::save(&targets);
     }
@@ -656,6 +757,24 @@ mod tests {
     }
 
     #[test]
+    fn new_windows_are_looked_up_off_the_ui_thread() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let mut model = model_with(vec![], &[]);
+        model.wic = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok();
+        assert!(model.wic.is_some());
+        // An ordinary program, and a process we may not query.
+        for (n, exe) in [(1, r"c:\windows\system32\notepad.exe"), (2, "hwnd:40408")] {
+            let id = identity(None, exe);
+            model.insert(TrackedWindow {
+                hwnd: hwnd(n), identity: id.clone(), monitor: HMONITOR::default(), last_active: 0, flashing: false, badge: None,
+            });
+            assert!(model.looking_up.contains(&id.key()), "{exe} was not handed to the lookup thread");
+            assert!(model.apps[&id.key()].icon.is_none(), "{exe} was resolved on the calling thread");
+        }
+    }
+
+    #[test]
     fn badges_from_titles() {
         assert_eq!(badge_of("(3) Inbox - Gmail"), Some(3));
         assert_eq!(badge_of("[12] Chat"), Some(12));
@@ -713,6 +832,24 @@ mod tests {
         let entries = model.entries(None);
         assert!(!entries[0].active);
         assert!(entries[1].active);
+    }
+
+    #[test]
+    fn foreground_handed_back_without_an_event_is_recovered() {
+        let mut model = model_with(vec![], &[(1, identity(None, "settings.exe"), 1), (2, identity(None, "console.exe"), 2)]);
+        model.foreground = Some(hwnd(2));
+        assert!(model.remove(hwnd(2)));
+        assert!(model.recover_foreground(|| hwnd(1)));
+        assert_eq!(model.foreground, Some(hwnd(1)));
+        assert!(model.entries(None)[0].active);
+    }
+
+    #[test]
+    fn known_foreground_is_not_asked_for_again() {
+        let mut model = model_with(vec![], &[(1, identity(None, "a.exe"), 1), (2, identity(None, "b.exe"), 2)]);
+        model.foreground = Some(hwnd(1));
+        assert!(!model.recover_foreground(|| unreachable!()));
+        assert_eq!(model.foreground, Some(hwnd(1)));
     }
 
     #[test]

@@ -1,12 +1,13 @@
 //! Notification card for tray balloons (NIF_INFO). Click activates the app
 //! (NIN_BALLOONUSERCLICK); otherwise it times out (NIN_BALLOONTIMEOUT).
+//! Launcher timers use it too when the island cannot show them.
 
 use std::collections::HashMap;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::{D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ID2D1Bitmap1};
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
 };
 use windows::Win32::UI::WindowsAndMessaging::SetTimer;
 
@@ -16,8 +17,12 @@ use crate::platform::tray_host::{self, TrayInput, with_tray};
 use crate::ui::backdrop::DWM_CORNER_RADIUS;
 use crate::ui::bar::{self, Button, PaintCx, View};
 use crate::ui::gfx::{Gfx, rect, rounded};
+use crate::ui::glyphs;
 use crate::ui::popup;
 use crate::ui::text;
+
+/// `icon_id` of a finished timer: tray icon ids start at 1, so nothing answers.
+pub const TIMER: u64 = 0;
 
 const WIDTH: f32 = 340.0;
 const PADDING: f32 = 12.0;
@@ -98,6 +103,11 @@ impl View for BalloonView {
                 unsafe { cx.dc.DrawBitmap(bitmap, Some(&dest), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
             }
         });
+
+        if self.balloon.icon_id == TIMER
+            && let Ok(glyph) = text::format_px(&cx.gfx.dwrite, text::ICON_FONT, 22.0 * s, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false) {
+                text::draw(cx, glyphs::TIMER, &glyph, rect(pad, pad, pad + icon, pad + icon), cx.theme.text);
+            }
 
         let left = pad + icon + GAP * s;
         let right = cx.width - pad;

@@ -19,6 +19,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -29,8 +30,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, DispatchMessageW,
     GetForegroundWindow, GetMessageW, KillTimer, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE,
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SetTimer,
-    TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY,
-    WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMER, WNDCLASSW,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY,
+    WM_ENDSESSION, WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{Result, w};
@@ -38,6 +41,7 @@ use windows::core::{Result, w};
 use crate::Mode;
 use crate::explorer;
 use crate::instance::SingleInstance;
+use crate::lifecycle;
 use crate::model::config::{self, AutoHide, Config, MonitorScope, ShortcutsConfig};
 use crate::model::search::Tool;
 use crate::model::shortcuts;
@@ -54,7 +58,7 @@ use crate::platform::virtual_desktops;
 use crate::services::apps_index::{self, WM_APP_INDEX};
 use crate::services::media::{self, WM_APP_MEDIA};
 use crate::services::privacy::{self, WM_APP_PRIVACY};
-use crate::services::{self, WM_APP_STATUS};
+use crate::services::{self, WM_APP_STATUS, timers};
 use crate::ui::backdrop::Corners;
 use crate::ui::bar::{self, BarSpec};
 use crate::ui::dock;
@@ -90,6 +94,8 @@ const WM_APP_LOOKUP: u32 = WM_APP + 41;
 /// The pointer reached the bottom edge of another monitor (dock follow mode);
 /// lParam is that monitor.
 const WM_APP_DOCK_FOLLOW: u32 = WM_APP + 42;
+/// Something may have ended, hidden or uncovered a launcher timer.
+const WM_APP_TIMERS: u32 = WM_APP + 43;
 /// Slower than this, a window-event batch is what makes the UI feel laggy.
 const SLOW_EVENTS: Duration = Duration::from_millis(100);
 /// Any message handled slower than this delays clicks on the bars, tray
@@ -101,6 +107,7 @@ const TIMER_POMODORO: usize = 4;
 const TIMER_APPBAR: usize = 5;
 const TIMER_PORTAL: usize = 6;
 const TIMER_LEAVE_GAME: usize = 7;
+const TIMER_TIMERS: usize = 8;
 /// A game switching display modes briefly stops covering its monitor. Bars
 /// shown in that gap knock it out of exclusive full screen, so while the same
 /// process stays in front, leaving game mode waits this long and checks again.
@@ -177,18 +184,32 @@ pub fn recheck_fullscreen() {
     post_main(WM_APP_FULLSCREEN);
 }
 
+/// Looks at the launcher's timers once the current message is done.
+pub fn check_timers() {
+    post_main(WM_APP_TIMERS);
+}
+
 /// Arms (or with `None` cancels) the one-shot timer for the Pomodoro phase end.
 pub fn schedule_pomodoro(delay_ms: Option<u32>) {
+    schedule(TIMER_POMODORO, delay_ms);
+}
+
+/// The same for the launcher timer that ends first.
+pub fn schedule_timers(delay_ms: Option<u32>) {
+    schedule(TIMER_TIMERS, delay_ms);
+}
+
+fn schedule(id: usize, delay_ms: Option<u32>) {
     let hwnd = main_hwnd();
     if hwnd.is_invalid() {
         return;
     }
     match delay_ms {
         Some(ms) => unsafe {
-            SetTimer(Some(hwnd), TIMER_POMODORO, ms, None);
+            SetTimer(Some(hwnd), id, ms, None);
         },
         None => unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER_POMODORO);
+            let _ = KillTimer(Some(hwnd), id);
         },
     }
 }
@@ -216,6 +237,11 @@ struct Shell {
     bars: Vec<(HWND, HMONITOR)>,
     /// Top-bar strips used to keep a foreground window from extending behind them.
     topbar_strips: Vec<(RECT, i32)>,
+    /// The last window moved below the top bar and where it was before.
+    topbar_moved: Cell<Option<(HWND, RECT)>>,
+    /// When that move happened, so a minimize right after names the cause
+    /// (issue #54: Settings minimized itself on a second monitor).
+    topbar_moved_at: Cell<Option<std::time::Instant>>,
     pending_device_lost: bool,
     /// The monitor whose bars are hidden under a full-screen app (game mode).
     fullscreen: Option<HMONITOR>,
@@ -283,6 +309,7 @@ impl Shell {
         let monitors = monitors::enumerate();
         let max_scale = monitors.iter().map(|m| m.scale).fold(1.0, f32::max);
         self.model.borrow_mut().set_icon_size(self.config.dock.icon_source_size(max_scale));
+        self.model.borrow_mut().refresh_monitors();
         if let Some(primary) = monitors.iter().find(|m| m.primary).or(monitors.first()) {
             popup::set_context(Some(PopupContext {
                 gfx: gfx.clone(),
@@ -349,6 +376,7 @@ impl Shell {
         }
         self.create_dock_triggers(&monitors);
         check_appbars_later();
+        timers::bars_rebuilt();
     }
 
     /// Game mode: while a full-screen app is in front, the bars on its monitor
@@ -401,6 +429,7 @@ impl Shell {
         self.fullscreen = monitor;
         self.sync_dock_triggers();
         popup::set_game_mode(monitor.is_some());
+        check_timers();
         if monitor.is_none() {
             if std::mem::take(&mut self.deferred_rebuild) {
                 log::info!("running the rebuild held back during game mode");
@@ -443,10 +472,18 @@ impl Shell {
             boundary = Some(boundary.map_or(strip.bottom, |y| y.max(strip.bottom)));
             monitor_bottom = Some(monitor_bottom.map_or(screen_bottom, |y| y.max(screen_bottom)));
         }
-        if let (Some(top), Some(bottom)) = (boundary, monitor_bottom)
-            && wininfo::move_below_topbar(foreground, top, bottom) {
-                log::info!("moved foreground window below WDock's top bar");
-            }
+        let (Some(top), Some(bottom)) = (boundary, monitor_bottom) else { return };
+        // A window that went straight back to where it was before we moved it
+        // places itself; moving it again only starts a tug of war.
+        let before = wininfo::rect(foreground);
+        if self.topbar_moved.get() == Some((foreground, before)) {
+            return;
+        }
+        if wininfo::move_below_topbar(foreground, top, bottom) {
+            self.topbar_moved.set(Some((foreground, before)));
+            self.topbar_moved_at.set(Some(Instant::now()));
+            log::info!("moved \"{}\" ({}) below WDock's top bar", wininfo::title(foreground), wininfo::class_name(foreground));
+        }
     }
 
     fn create_topbar(&self, gfx: &Rc<Gfx>, theme: &Rc<Theme>, monitor: &Monitor) -> Result<HWND> {
@@ -666,6 +703,10 @@ pub fn run(mode: Mode) -> Result<()> {
         log::warn!("another wdock shell is already running; exiting");
         return Ok(());
     };
+    lifecycle::started();
+    if mode == Mode::Shell {
+        lifecycle::watch_guard();
+    }
 
     if let Err(err) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
         log::warn!("could not set per-monitor DPI awareness: {err}");
@@ -683,9 +724,14 @@ pub fn run(mode: Mode) -> Result<()> {
         }
     }
 
+    if let Err(err) = unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } {
+        log::warn!("cannot follow the lock screen; a timer ending there only makes a sound: {err}");
+    }
+
     let config = config::load();
     wininfo::set_game_rules(&config.game_mode);
     register_hotkeys(hwnd)?;
+    timers::load();
     window_model::restore_orphans();
     let max_scale = monitors::enumerate().iter().map(|m| m.scale).fold(1.0, f32::max);
     let pinned = pins::load_or_import(&config.dock.pinned);
@@ -719,7 +765,7 @@ pub fn run(mode: Mode) -> Result<()> {
 
     SHELL.with_borrow_mut(|shell| {
         shell
-            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
+            .insert(Shell { config, model, gfx: None, bars: Vec::new(), topbar_strips: Vec::new(), topbar_moved: Cell::new(None), topbar_moved_at: Cell::new(None), pending_device_lost: false, fullscreen: None, deferred_rebuild: false, game_process: 0, leave_confirmed: false, dock_monitor: None, dock_windows: Vec::new(), dock_triggers: Vec::new() })
             .rebuild();
     });
     // Register appbars while Explorer's real Shell_TrayWnd is still the
@@ -756,6 +802,7 @@ pub fn run(mode: Mode) -> Result<()> {
         }
     });
     explorer::restore_taskbar();
+    lifecycle::ended();
     // Hand tray icons back to explorer's taskbar.
     drop(tray);
     unsafe { windows::Win32::System::Ole::OleUninitialize(); }
@@ -824,6 +871,35 @@ fn unregister_hotkeys(hwnd: HWND) {
         let _ = unsafe { UnregisterHotKey(Some(hwnd), id) };
     }
     SHORTCUTS.set(None);
+}
+
+/// Names every window that was just minimized or restored. It tells a minimize
+/// wdock caused (a dock click on an app already in front) from one that follows
+/// our top-bar move, and from a third party's: what issue #54 needs to know.
+fn log_minimizes(events: &[(u32, HWND)]) {
+    for &(event, hwnd) in events {
+        if event != EVENT_SYSTEM_MINIMIZESTART && event != EVENT_SYSTEM_MINIMIZEEND {
+            continue;
+        }
+        let pid = wininfo::process_id(hwnd);
+        let moved_below_topbar = SHELL.with_borrow(|shell| {
+            shell.as_ref().is_some_and(|shell| {
+                shell.topbar_moved.get().is_some_and(|(h, _)| h == hwnd)
+                    && shell.topbar_moved_at.get().is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+            })
+        });
+        let line = winevents::describe_minimize(&winevents::MinimizeEvent {
+            event,
+            hwnd: hwnd.0 as isize,
+            title: &wininfo::title(hwnd),
+            class: &wininfo::class_name(hwnd),
+            pid,
+            image: &wininfo::process_name(pid),
+            by_dock_click: wininfo::minimized_by_wdock(hwnd, Duration::from_secs(2)),
+            moved_below_topbar,
+        });
+        log::info!("{line}");
+    }
 }
 
 /// Hidden top-level window: unlike a message-only window it receives
@@ -915,6 +991,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let moved = !events.is_empty();
             let foreground_only = moved && events.iter().all(|(event, _)| *event == EVENT_SYSTEM_FOREGROUND);
             let location_only = moved && events.iter().all(|(event, _)| *event == EVENT_OBJECT_LOCATIONCHANGE);
+            log_minimizes(&events);
             // A rapid Alt+Tab sequence is only a foreground change. Shell
             // activation notifications already update full-screen state, so
             // skip taskbar enumeration and the duplicate fullscreen scan here.
@@ -1000,6 +1077,26 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             island::pomodoro_due();
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == TIMER_TIMERS => {
+            timers::check();
+            LRESULT(0)
+        }
+        WM_APP_TIMERS => {
+            timers::check();
+            LRESULT(0)
+        }
+        WM_TIMECHANGE => {
+            timers::clock_changed();
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            match wparam.0 as u32 {
+                WTS_SESSION_LOCK => timers::set_locked(true),
+                WTS_SESSION_UNLOCK => timers::set_locked(false),
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_APP_INDEX => {
             apps_index::receive();
             LRESULT(0)
@@ -1014,6 +1111,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
+            // Waking up: a timer may have ended during sleep. Modern Standby does
+            // not always announce a resume, so look on every power event.
+            check_timers();
             if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC {
                 // DDC/CI probing talks to the monitors; a game resumed in
                 // full screen may be switching their mode. Probe once it leaves.
@@ -1057,6 +1157,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_QUERYENDSESSION => {
             explorer::restore_taskbar();
             LRESULT(1)
+        }
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                lifecycle::ended();
+            }
+            LRESULT(0)
         }
         WM_APP_NOTIFY => {
             with_shell(|shell| shell.notify_bars());
@@ -1146,6 +1252,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             clipboard::stop(hwnd);
             unregister_hotkeys(hwnd);
             let _ = unsafe { DeregisterShellHookWindow(hwnd) };
+            let _ = unsafe { WTSUnRegisterSessionNotification(hwnd) };
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }

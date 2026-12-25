@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use crate::model::timers;
 use crate::platform::session::SessionAction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,8 @@ pub enum Target {
     Web(String),
     /// A file or folder (whether it is a folder) from the user's folders or recent items.
     File(String, bool),
+    /// Start or cancel a timer.
+    Timer(timers::Action),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,13 +50,13 @@ impl Candidate {
             Target::App(t) | Target::Setting(t) => t.to_lowercase(),
             Target::Session(action) => format!("session:{action:?}"),
             Target::Tool(tool) => format!("tool:{tool:?}"),
-            Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) => String::new(),
+            Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) | Target::Timer(_) => String::new(),
         }
     }
 
     /// Typed or live results that are not ranked by usage.
     pub fn is_transient(&self) -> bool {
-        matches!(self.target, Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..))
+        matches!(self.target, Target::Calc(_) | Target::Window(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) | Target::Timer(_))
     }
 }
 
@@ -218,7 +221,7 @@ pub fn search<'a>(query: &str, items: &'a [Candidate], usage: &HashMap<String, u
                 Target::App(_) => base,
                 Target::Setting(_) => base - 60,
                 Target::Tool(_) | Target::Window(_) => base,
-                Target::Calc(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) => base,
+                Target::Calc(_) | Target::Open(_) | Target::Run(..) | Target::Web(_) | Target::File(..) | Target::Timer(_) => base,
                 // Never surface "Shut down" for a stray subsequence match.
                 Target::Session(action) if action.needs_confirmation() && base < 600 => return None,
                 Target::Session(_) => base - 40,

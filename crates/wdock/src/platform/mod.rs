@@ -1,6 +1,8 @@
+pub mod app_versions;
 pub mod appbar;
 pub mod bookmarks;
 pub mod clipboard;
+pub mod clock;
 pub mod config_watch;
 pub mod sign_in;
 pub mod launch;

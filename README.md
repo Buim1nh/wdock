@@ -71,6 +71,8 @@ All screenshots are 1920×1080.
 - **Sound:** a volume slider, plus a list of the active outputs (speakers, headphones, HDMI, Bluetooth).
   - Clicking an output makes it the default for every role, and the slider follows it.
   - This uses the undocumented `IPolicyConfig` interface, as other output switchers do. If Windows refuses, the Sound settings page opens instead.
+  - **App volume** expands into the apps that have sound open on the default output, plus System sounds, each with a volume slider and a mute button. An app's sessions are merged into one row, and more than five rows scroll.
+  - The list follows apps that start or stop, changes made elsewhere (the Windows volume mixer, the app itself) and a new default output. wdock listens to these events only while the list is open; nothing polls.
 - **Microphone and camera:** adjust input level, mute/unmute and select the default microphone in Quick Settings. Camera preview uses wdock's theme, font and rounded controls, with keyboard navigation, an inline error state, a next-camera button and Windows camera settings. Closing the preview releases the camera; no capture runs in the background.
 - **Quick toggles:** Project (PC screen only, duplicate, extend, second screen only), Night light, Energy saver and Airplane mode. Each change runs on a worker and reports back; nothing polls while the panel is open.
 - **Display:** one brightness slider per screen that can be controlled, named after the monitor: the laptop panel through WMI, external monitors through DDC/CI. Monitors without DDC/CI show nothing. Screens are detected at start, on display changes and after resume (never polled), on a worker thread; dragging sends at most one write per 100 ms plus the final value.
@@ -85,6 +87,7 @@ All screenshots are 1920×1080.
 - Middle-click an icon for a new window; scroll over an icon to step through that app's windows.
 - **Unread badges:** a red count on the icon when an app puts one at the start of its window title, as browsers, mail and chat apps do ("(3) Inbox"). Windows offers no way to read the taskbar's own badges.
 - An app launched from the dock bounces until its window appears.
+- **One dock per monitor:** by default every monitor has a dock with the pinned apps and only the windows on that monitor. Move a window to another screen and its icon moves to that screen's dock. An app opened from a dock opens on that dock's monitor (elevated apps stay where Windows puts them).
 - Smart auto-hide: the dock slides away while a window overlaps it and comes back at the bottom edge.
 
 ### Dynamic Island
@@ -122,6 +125,7 @@ Choose **Island style** in wdock settings for a floating Island or a top-edge No
 - **Launcher:** fuzzy search over installed apps (Win32 and Store) and Settings pages. It also:
   - **Calculates:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter copies the result.
   - **Converts units and bases:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Length, mass, time, data, volume, speed, area and temperature.
+  - **Sets timers:** `timer 10m`, `timer 1h30`, `timer 90s`, `timer 25m tea` or `timer 15:30` (tomorrow if that time has passed), up to 7 days. The first result says how long and when it rings; Enter starts it. `timer` alone lists the running ones, soonest first; Enter on one cancels it. When a timer ends, Windows' notification sound plays and the Dynamic Island shows it with its label; with the island or its notices off, or the island open under the pointer, a card appears under the top bar instead. A timer that ends while the PC sleeps rings as soon as it wakes; one that ends behind a full-screen app waits until you leave it; one that ends on the lock screen sounds at once and shows again after you unlock. Timers are kept in `%LOCALAPPDATA%\wdock\timers.txt`: wdock must be running to ring, and one that ended while it was closed rings at the next start.
   - **Switches to open windows** whose title or app name matches.
   - **Finds files and folders** by name in recent items and your Desktop, Downloads, Documents, Pictures, Videos and Music (three folder levels deep). The list is made when the launcher opens and freed when it closes; nothing indexes in the background.
   - **Opens what you type:** a URL (`github.com`, `localhost:3000`) or a path (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
@@ -185,7 +189,8 @@ The setup window offers:
 | Theme: follow Windows, dark, light | follow Windows |
 | Background: translucent (acrylic) or solid | translucent |
 | Top bar: on every monitor or the main one only | every monitor |
-| Dock: hide when a window covers it, always auto-hide, always visible | hide when covered |
+| Dock: on every monitor with its own windows, on the main monitor only, or one dock that follows the pointer | every monitor |
+| Dock hiding: when a window covers it, always auto-hide, always visible | hide when covered |
 | Dynamic Island, and its animated equalizer | on, on |
 
 Running the setup again updates wdock and shows your current settings, so you can also use it to change them. Only the options you change are written to `config.toml`.
@@ -194,13 +199,13 @@ To remove wdock, use **Settings > Apps > wdock > Uninstall**, or run `%LOCALAPPD
 
 **Updates:** when the setup window opens it asks GitHub for the latest release. If that is newer than the version inside the setup, a **Get wdock x.y.z (newer)** button downloads the newer setup, checks it against the release's `SHA256SUMS.txt` and runs it. Offline, nothing is shown. This is the setup's only network call; wdock itself still makes none, and a silent `/S` run does not check.
 
-For a silent install, run `wdock-setup-<version>.exe /S`, optionally with `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. A silent run that fails writes the reason to `%TEMP%\wdock-setup.log`. The uninstallers take `/S` too.
+For a silent install, run `wdock-setup-<version>.exe /S`, optionally with `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /Dock=all|primary|follow /AutoHide=smart|on|off`. A silent run that fails writes the reason to `%TEMP%\wdock-setup.log`. The uninstallers take `/S` too.
 
 The release also has a portable zip with `wdock.exe` and the install scripts.
 
 ### From source
 
-Building needs the [Rust toolchain](https://rustup.rs) (stable, edition 2024). Installing does not need admin rights.
+Building needs the [Rust toolchain](https://rustup.rs) (stable, edition 2024) with the MSVC target, the rustup default on Windows. With the GNU toolchain the setup builds without its themed controls. Installing does not need admin rights.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -253,7 +258,7 @@ Changing options does not need the setup again. Click the status icons in the to
 
 - **Appearance:** theme, accent colour (System, Blue or a preset; a `#RRGGBB` value from the file shows as Custom), backdrop and its opacity, font (and **Use font in Windows** / **Windows default font**), renderer (software or GPU)
 - **Top bar:** which monitors (all, primary, the others, or one by number on a multi-monitor PC), height, 24- or 12-hour clock, date style, tray icons shown before the overflow chevron
-- **Dock:** which monitors (the same choices, plus one dock that follows the pointer), which windows (all or this monitor), auto-hide, hover effect (magnify or glass), icon size and hover size
+- **Dock:** which monitors (the same choices, plus one dock that follows the pointer), which windows (all or this monitor; a dock on every monitor shows its own by default), auto-hide, hover effect (magnify or glass), icon size and hover size
 - **Dynamic Island:** on/off, which monitors (like the top bar by default), style (Island or Notch) and notch width, status notices, animated equalizer, lyrics background motion, file shelf and tab order, opt-in text clipboard history in RAM, Pomodoro focus and break length
 - **Shortcuts:** click a row, then press the new combination (it needs Win, Ctrl or Alt). **Esc** cancels and **Del** turns the shortcut off. A combination already used by another wdock shortcut is refused. Only keys sent to the open panel are read; there is still no keyboard hook.
 - start at sign-in (a per-user scheduled task named `wdock`, the same one the setup creates)
@@ -273,7 +278,7 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 | `[performance]` | `renderer` = `"software"` (WARP, about 10 MB, never wakes a discrete GPU) or `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"`, `"primary"`, `"secondary"` for every other monitor, or a number such as `"2"`, counted left to right), `date_format`, `time_format` |
 | `[tray]` | `max_visible` icons before the overflow chevron (12), `overflow` executable fragments always hidden |
-| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors` (like the top bar's, or `"follow"`: one dock that moves to the monitor where the pointer reaches the bottom edge), `windows`, `auto_hide`, `pinned` |
+| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` or `"glass"`), optional `hover_size`, legacy `magnification` (2.0), `monitors` (`"all"` by default; like the top bar's, or `"follow"`: one dock that moves to the monitor where the pointer reaches the bottom edge), `windows` (`"all"` or `"this-monitor"`; left out, `"this-monitor"` when there is a dock on every monitor, otherwise `"all"`), `auto_hide`, `pinned` |
 | `[island]` | `enabled` (true), `style` (`"island"` or `"notch"`), `notch_width` (200), `file_shelf` (true), `clipboard_history` (false, memory-only text), `widget_order` (`["media", "files"]`), `lyrics_background_motion` (true), `pomodoro_work` (25), `pomodoro_break` (5), `notices` (true), `animate_equalizer` (true), optional `monitors` (like the top bar's; left out, it follows the top bar) |
 | `[game_mode]` | `always`, `never`: executable names (`"cs2.exe"`) that always or never use game mode |
 | `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` turns one off |
@@ -281,6 +286,8 @@ The configuration file is `%APPDATA%\wdock\config.toml`. wdock creates it from a
 To use the font in Windows itself, open wdock settings and click **Use font in Windows** (asks for administrator rights; sign out and back in to apply). It substitutes the Segoe UI families and installs missing `.ttf`/`.otf` files from `%LOCALAPPDATA%\wdock\fonts` first. **Windows default font** undoes it. SF Pro is not bundled because Apple does not allow redistribution; see `fonts\README.md`.
 
 When no wdock pin list exists, wdock imports Windows taskbar pins in order and copies their shortcuts to its own data directory. Subsequent changes are saved only to `%LOCALAPPDATA%\wdock\pinned.txt`; they do not change Windows taskbar pins. If import fails, the configuration list is used temporarily and import is retried at the next start. The Windows interface used for the import is undocumented.
+
+Discord, Slack, GitHub Desktop and other apps that update into a new version folder keep their place in the dock. wdock pins them by their Start menu ID when they have one; a pin whose folder is gone moves to that ID, or to the newest folder of the same name. If the result is not clear, the pin is hidden for that run, stays in `pinned.txt` and the reason is logged.
 
 State and logs live in `%LOCALAPPDATA%\wdock\`:
 
@@ -291,6 +298,7 @@ State and logs live in `%LOCALAPPDATA%\wdock\`:
 | `tray-hidden.txt`, `tray-shown.txt` | explicit tray icon placement choices |
 | `bookmarks.toml` | file/folder references, pins and groups; the old `island-files.txt` is kept as a migration backup |
 | `taskbar.txt` | explorer's original auto-hide state |
+| `running` | exists while wdock runs; if it is still there at the next start, `wdock.log` says the last run was killed or crashed |
 
 ## Troubleshooting
 
@@ -344,7 +352,7 @@ The source is in `crates/wdock/src`:
 | `ui/` | Direct2D bars, the dock, the island, popups, composition layers |
 | `platform/` | Win32 wrappers, the tray host, AppBars, window events |
 | `services/` | audio, network and Wi-Fi, power, brightness, media session, lyrics bridge, app index, icons |
-| `model/` | configuration, windows, tray, pins, search, Pomodoro, island file shelf |
+| `model/` | configuration, windows, tray, pins, search, Pomodoro, timers, island file shelf |
 
 Outside the crate: `crates/wdock-setup` (installer), `extensions/` (Spicetify lyrics bridge and the WDock Lyrics browser extension), `scripts/` (install, uninstall, Windows font). Coding agents should read [AGENTS.md](AGENTS.md) first.
 

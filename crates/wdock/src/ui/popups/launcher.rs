@@ -7,7 +7,8 @@
 //! switches to open windows, opens typed URLs and paths, runs "> command"
 //! lines like Win+R, finds files in the user's folders and recent items,
 //! and offers a web search for anything typed. Ctrl+A selects the query,
-//! Ctrl+C copies it, Ctrl+V pastes.
+//! Ctrl+C copies it, Ctrl+V pastes. `timer 25m tea` starts a timer and
+//! `timer` alone lists the running ones.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,10 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use crate::model::config::Backdrop;
 use crate::model::search::{self, Candidate, Target, Tool};
 use crate::model::windows::WindowModel;
-use crate::model::{calc, quick};
-use crate::platform::{clipboard, launch, wininfo};
+use crate::model::{calc, quick, timers};
+use crate::platform::{clipboard, clock, launch, wininfo};
 use crate::platform::session::{self, SessionAction};
-use crate::services::{apps_index, file_index};
+use crate::services::{self, apps_index, file_index};
 use crate::ui::backdrop::DWM_CORNER_RADIUS;
 use crate::ui::bar::{self, Button, PaintCx, View};
 use crate::ui::gfx::{rect, rounded};
@@ -48,6 +49,7 @@ const MAX_RESULTS: usize = 8;
 const MAX_WINDOWS: usize = 3;
 /// Files listed at most, below apps and windows.
 const MAX_FILES: usize = 3;
+const TIMER_HINT: &str = "Timer: type 10m, 1h30, 90s, 25m tea or 15:30";
 const TIMER_CARET: usize = 1;
 const CARET_MS: u32 = 530;
 /// The file listing finished: search again.
@@ -107,6 +109,18 @@ impl LauncherView {
             let name = if args.is_empty() { program.clone() } else { format!("{program} {args}") };
             results.push(Candidate { name, target: Target::Run(program, args) });
         } else if !query.starts_with('>') {
+            let timer = timers::query(&query);
+            match &timer {
+                Some(timers::Query::Start(spec)) => {
+                    results.push(Candidate { name: spec.name(), target: Target::Timer(timers::Action::Start(spec.clone())) });
+                }
+                // One row stays free for the web search.
+                Some(timers::Query::List) => results.extend(services::timers::running().iter().take(MAX_RESULTS - 1)
+                    .map(|t| Candidate { name: t.name(), target: Target::Timer(timers::Action::Cancel(t.id)) })),
+                _ => {}
+            }
+            // Nothing to act on: explain, below any app that matches the text.
+            let hint = timer.is_some() && results.is_empty();
             if let Some(answer) = calc::evaluate(&query) {
                 results.push(Candidate { name: format!("= {}", answer.display), target: Target::Calc(answer.copy) });
             }
@@ -116,12 +130,15 @@ impl LauncherView {
             }
             let windows = self.matching_windows(&query);
             let web = !query.is_empty();
-            let room = MAX_RESULTS.saturating_sub(results.len() + windows.len() + usize::from(web));
+            let room = MAX_RESULTS.saturating_sub(results.len() + windows.len() + usize::from(web) + usize::from(hint));
             let apps = apps_index::find(&query, room);
             let room = room.saturating_sub(apps.len()).min(MAX_FILES);
             results.extend(apps);
             results.extend(windows);
             results.extend(file_index::find(&query, room));
+            if hint {
+                results.push(Candidate { name: TIMER_HINT.into(), target: Target::Timer(timers::Action::Hint) });
+            }
             if web {
                 results.push(Candidate { name: format!("Search the web for \u{201C}{query}\u{201D}"), target: Target::Web(quick::web_search(&query)) });
             }
@@ -200,6 +217,12 @@ impl LauncherView {
             bar::close(self.hwnd);
             return;
         }
+        if candidate.target == Target::Timer(timers::Action::Hint) {
+            self.query = "timer ".into();
+            self.select_all = false;
+            self.update_results();
+            return;
+        }
         if !candidate.is_transient() {
             apps_index::record_launch(&candidate);
         }
@@ -212,7 +235,9 @@ impl LauncherView {
                     model.borrow_mut().focus(HWND(*hwnd as *mut _));
                 }
             }
-            Target::Calc(_) => {}
+            Target::Timer(timers::Action::Start(spec)) => services::timers::start(spec),
+            Target::Timer(timers::Action::Cancel(id)) => services::timers::cancel(*id),
+            Target::Calc(_) | Target::Timer(timers::Action::Hint) => {}
             Target::Session(action) => session::perform(*action),
             Target::Tool(tool) => {
                 let mid = (self.monitor.left + self.monitor.right) / 2;
@@ -243,6 +268,11 @@ impl LauncherView {
             Target::Open(_) => "Open".into(),
             Target::Run(..) => "Run command".into(),
             Target::Web(_) => "Google".into(),
+            Target::Timer(timers::Action::Start(spec)) => spec.detail(clock::now(), clock::ZONE),
+            Target::Timer(timers::Action::Cancel(id)) => services::timers::running().iter().find(|t| t.id == *id)
+                .map_or_else(|| "Ended".into(), |t| t.detail(clock::now(), clock::ZONE)),
+            Target::Timer(timers::Action::Hint) if services::timers::running().is_empty() => "No timers running".into(),
+            Target::Timer(timers::Action::Hint) => "Type timer alone to list the running ones".into(),
             Target::File(path, folder) => {
                 let kind = if *folder { "Folder" } else { "File" };
                 let place = file_place(path);
@@ -447,6 +477,7 @@ impl View for LauncherView {
                 }
                 Target::Run(..) => text::draw(cx, "\u{E756}", &icon, icon_rect, fg),
                 Target::Web(_) => text::draw(cx, glyphs::SEARCH, &icon, icon_rect, fg),
+                Target::Timer(_) => text::draw(cx, glyphs::TIMER, &icon, icon_rect, fg),
                 Target::File(_, folder) => text::draw(cx, if *folder { "\u{E8B7}" } else { "\u{E8A5}" }, &icon, icon_rect, fg),
             }
 

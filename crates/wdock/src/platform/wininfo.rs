@@ -97,6 +97,27 @@ pub fn process_id(hwnd: HWND) -> u32 {
     pid
 }
 
+/// The image name of `pid` (`WhatsApp.exe`), for logs; empty when gone.
+pub fn process_name(pid: u32) -> String {
+    use windows::Win32::System::Threading::{
+        PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, OpenProcess, QueryFullProcessImageNameW,
+    };
+    if pid == 0 {
+        return String::new();
+    }
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return String::new();
+    };
+    let mut buf = [0u16; 260];
+    let mut len = buf.len() as u32;
+    let name = unsafe { QueryFullProcessImageNameW(handle, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut len) }
+        .ok()
+        .map(|()| String::from_utf16_lossy(&buf[..len as usize]));
+    let _ = unsafe { CloseHandle(handle) };
+    let path = name.unwrap_or_default();
+    path.rsplit(['\\', '/']).next().unwrap_or_default().to_owned()
+}
+
 /// The process that actually renders a window. UWP apps live in a frame owned by
 /// ApplicationFrameHost; the app itself owns the CoreWindow child.
 pub fn content_process_id(hwnd: HWND) -> u32 {
@@ -172,6 +193,12 @@ fn process_table() -> Vec<(u32, u32)> {
     table
 }
 
+/// The process that started this one, if the system still lists it.
+pub fn parent_process_id() -> Option<u32> {
+    let own = std::process::id();
+    process_table().into_iter().find(|&(pid, _)| pid == own).map(|(_, parent)| parent)
+}
+
 /// Every process started, directly or not, by `root`, deepest first.
 fn descendants(root: u32) -> Vec<u32> {
     let table = process_table();
@@ -195,6 +222,64 @@ fn descendants(root: u32) -> Vec<u32> {
     }
     found.reverse();
     found
+}
+
+/// The process of the app that `pid` works for. WebView2 plays an app's sound
+/// from its own `msedgewebview2.exe` processes, all with the same path, so go
+/// up to the program that started them.
+pub fn app_process(pid: u32) -> u32 {
+    if !is_webview(&process_name(pid)) {
+        return pid;
+    }
+    let started = |pid: u32| {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let time = created(handle);
+        let _ = unsafe { CloseHandle(handle) };
+        time
+    };
+    webview_host(pid, &process_table(), process_name, started)
+}
+
+fn is_webview(name: &str) -> bool {
+    name.eq_ignore_ascii_case("msedgewebview2.exe")
+}
+
+/// `pid` itself when the host exited or a Windows service started the view.
+fn webview_host(pid: u32, table: &[(u32, u32)], name: impl Fn(u32) -> String, started: impl Fn(u32) -> Option<u64>) -> u32 {
+    let mut at = pid;
+    for _ in 0..8 {
+        let Some(&(_, parent)) = table.iter().find(|(p, _)| *p == at) else { return pid };
+        // A reused id: a real parent never starts after its child.
+        if started(parent).zip(started(at)).is_none_or(|(p, c)| p > c) { return pid; }
+        let parent_name = name(parent);
+        if !is_webview(&parent_name) {
+            return if parent_name.is_empty() || parent_name.eq_ignore_ascii_case("svchost.exe") { pid } else { parent };
+        }
+        at = parent;
+    }
+    pid
+}
+
+#[cfg(test)]
+mod webview_tests {
+    use super::webview_host;
+
+    #[test]
+    fn sound_of_a_web_view_belongs_to_the_app_that_hosts_it() {
+        let table = [(10, 4), (20, 10), (21, 20), (30, 5), (31, 30), (40, 99), (50, 60)];
+        let name = |pid| match pid {
+            10 => "Teams.exe",
+            5 => "svchost.exe",
+            60 => "Late.exe",
+            20 | 21 | 30 | 31 | 40 | 50 => "msedgewebview2.exe",
+            _ => "",
+        }.to_owned();
+        let started = |pid| match pid { 99 => None, 60 => Some(500), pid => Some(u64::from(pid)) };
+        assert_eq!(webview_host(21, &table, name, started), 10);
+        assert_eq!(webview_host(31, &table, name, started), 31, "started by a service");
+        assert_eq!(webview_host(40, &table, name, started), 40, "host is gone");
+        assert_eq!(webview_host(50, &table, name, started), 50, "parent id was reused");
+    }
 }
 
 fn terminate_child(pid: u32) {
@@ -394,6 +479,14 @@ pub fn visible_rect(hwnd: HWND) -> RECT {
 /// Moves a window whose visible frame intrudes into WDock's top-bar strip so
 /// its top edge sits exactly below the bar. Keep the bottom edge on-screen.
 pub fn move_below_topbar(hwnd: HWND, top: i32, monitor_bottom: i32) -> bool {
+    // The work area already keeps maximized windows below the bar. A
+    // maximized UWP frame (ApplicationFrameWindow) still reports its top
+    // resize border in the DWM bounds, 8 px into the strip; the frame host
+    // maximizes it straight back after every move, a burst of moves on each
+    // activation that has left Settings minimized.
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd).as_bool() } {
+        return false;
+    }
     let visible = visible_rect(hwnd);
     let offset = top - visible.top;
     if offset <= 0 { return false; }
@@ -535,7 +628,79 @@ pub fn close(hwnd: HWND) {
     let _ = unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) };
 }
 
+thread_local! {
+    /// The last window wdock minimized itself (a dock click), for the log.
+    static OWN_MINIMIZE: std::cell::Cell<Option<(HWND, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
 pub fn minimize(hwnd: HWND) {
+    OWN_MINIMIZE.set(Some((hwnd, std::time::Instant::now())));
     // Async so a hung target cannot freeze the shell.
     let _ = unsafe { ShowWindowAsync(hwnd, SW_MINIMIZE) };
+}
+
+/// Whether wdock itself asked `hwnd` to minimize within the last `within`.
+pub fn minimized_by_wdock(hwnd: HWND, within: std::time::Duration) -> bool {
+    OWN_MINIMIZE.get().is_some_and(|(h, at)| h == hwnd && at.elapsed() < within)
+}
+
+fn work_area(monitor: HMONITOR) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info.rcWork)
+}
+
+/// Where a window at `rect` lands when carried from the `from` work area to
+/// `to`: same offset from the top-left corner, shrunk and pulled in to fit.
+fn carry(rect: RECT, from: RECT, to: RECT) -> RECT {
+    let width = (rect.right - rect.left).min(to.right - to.left);
+    let height = (rect.bottom - rect.top).min(to.bottom - to.top);
+    let left = (rect.left - from.left + to.left).clamp(to.left, to.right - width);
+    let top = (rect.top - from.top + to.top).clamp(to.top, to.bottom - height);
+    RECT { left, top, right: left + width, bottom: top + height }
+}
+
+/// Moves a window to another monitor, keeping it maximized if it was. Windows
+/// sends per-monitor DPI-aware apps WM_DPICHANGED, so they rescale themselves.
+/// Elevated windows refuse (UIPI); that is fine, they stay where they opened.
+pub fn move_to_monitor(hwnd: HWND, target: HMONITOR) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, GetWindowRect, IsZoomed, SW_SHOWMAXIMIZED, SetWindowPlacement, WINDOWPLACEMENT,
+    };
+    let source = monitor(hwnd);
+    if source == target || unsafe { IsIconic(hwnd) }.as_bool() {
+        return false;
+    }
+    let (Some(from), Some(to)) = (work_area(source), work_area(target)) else { return false };
+    unsafe {
+        if IsZoomed(hwnd).as_bool() {
+            // The restored rectangle is in workspace coordinates, which differ
+            // from screen ones by a constant, so carrying it is still exact.
+            let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if GetWindowPlacement(hwnd, &mut placement).is_err() { return false; }
+            placement.rcNormalPosition = carry(placement.rcNormalPosition, from, to);
+            placement.showCmd = SW_SHOWMAXIMIZED.0 as u32;
+            return SetWindowPlacement(hwnd, &placement).is_ok();
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() { return false; }
+        let r = carry(rect, from, to);
+        SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT { RECT { left, top, right, bottom } }
+
+    #[test]
+    fn keeps_offset_and_fits_the_target() {
+        let from = rect(0, 30, 1920, 1080);
+        let to = rect(1920, 30, 3200, 1024);
+        assert_eq!(carry(rect(100, 130, 900, 730), from, to), rect(2020, 130, 2820, 730));
+        // Too far right and too tall for the smaller monitor.
+        assert_eq!(carry(rect(1500, 30, 1900, 1080), from, to), rect(2800, 30, 3200, 1024));
+    }
 }

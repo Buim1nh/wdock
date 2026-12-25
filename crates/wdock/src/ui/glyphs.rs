@@ -11,6 +11,7 @@ pub const POWER: &str = "\u{E7E8}";
 pub const SETTINGS: &str = "\u{E713}";
 pub const CHARGING: &str = "\u{E945}";
 pub const SEARCH: &str = "\u{E721}";
+pub const TIMER: &str = "\u{E916}";
 
 const MUTED: &str = "\u{E74F}";
 const VOLUME_LEVELS: [&str; 4] = ["\u{E992}", "\u{E993}", "\u{E994}", "\u{E995}"];

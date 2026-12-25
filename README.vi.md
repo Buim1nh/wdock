@@ -71,6 +71,8 @@ Tất cả ảnh có độ phân giải 1920×1080.
 - **Âm thanh:** thanh âm lượng và danh sách thiết bị phát đang hoạt động (loa, tai nghe, HDMI, Bluetooth).
   - Bấm vào một thiết bị để đặt nó làm mặc định cho mọi vai trò; thanh âm lượng chuyển theo thiết bị mới.
   - Tính năng dùng interface chưa công bố `IPolicyConfig` như các công cụ đổi thiết bị khác. Nếu Windows từ chối, trang Sound settings sẽ mở ra thay thế.
+  - **App volume** mở ra danh sách các app đang mở âm thanh trên thiết bị phát mặc định, kèm mục System sounds (âm thanh hệ thống); mỗi dòng có thanh âm lượng và nút tắt tiếng. Các phiên của cùng một app gộp thành một dòng, quá năm dòng thì cuộn.
+  - Danh sách tự cập nhật khi app mở hoặc tắt, khi âm lượng đổi từ nơi khác (volume mixer của Windows, chính app đó) và khi đổi thiết bị phát mặc định. wdock chỉ nghe các sự kiện này khi danh sách đang mở, không polling.
 - **Micro và camera:** chỉnh mức thu, tắt/bật và chọn micro mặc định trong Quick Settings. Cửa sổ xem thử camera dùng cùng màu nền, phông chữ và nút bo góc của wdock; hỗ trợ bàn phím, báo lỗi ngay trong cửa sổ, chuyển camera và mở cài đặt camera Windows. Đóng cửa sổ để giải phóng camera; không thu hình nền.
 - **Nút nhanh:** Project (chỉ màn hình PC, nhân bản, mở rộng, chỉ màn hình thứ hai), Night light, Energy saver và chế độ máy bay. Mỗi thao tác chạy trên luồng phụ rồi báo lại; panel mở cũng không polling.
 - **Màn hình:** mỗi màn hình điều khiển được có một thanh độ sáng, ghi tên màn hình: màn hình laptop qua WMI, màn hình ngoài qua DDC/CI. Màn hình không hỗ trợ DDC/CI thì không hiện. Việc dò màn hình chạy ở luồng riêng khi khởi động, khi đổi màn hình và sau khi thức dậy (không bao giờ dò định kỳ); khi kéo thanh chỉ ghi tối đa một lần mỗi 100 ms, cộng giá trị cuối khi thả.
@@ -85,6 +87,7 @@ Tất cả ảnh có độ phân giải 1920×1080.
 - Bấm chuột giữa vào icon để mở cửa sổ mới; cuộn chuột trên icon để lần lượt chuyển qua các cửa sổ của app đó.
 - **Badge chưa đọc:** số đỏ trên icon khi app ghi số đó ở đầu tiêu đề cửa sổ, như trình duyệt, mail, app chat ("(3) Inbox"). Windows không có API để đọc badge của taskbar.
 - App mở từ dock sẽ nảy cho tới khi cửa sổ của nó hiện ra.
+- **Mỗi màn hình một dock:** mặc định màn hình nào cũng có dock, gồm app ghim và chỉ các cửa sổ đang nằm trên màn hình đó. Kéo cửa sổ sang màn khác thì icon của nó chuyển sang dock của màn đó. App mở từ dock nào sẽ mở trên màn hình của dock đó (app chạy quyền admin vẫn nằm chỗ Windows đặt).
 - Tự ẩn thông minh: dock trượt xuống khi có cửa sổ đè lên và hiện lại khi đưa chuột xuống đáy màn hình.
 
 ### Dynamic Island
@@ -118,6 +121,7 @@ Viên thuốc ở giữa đỉnh mỗi màn hình, rê chuột vào thì mở r�
 - **Launcher:** tìm gần đúng (fuzzy) trong các app đã cài (Win32 và Store) và các trang Settings. Ngoài ra:
   - **Tính toán:** `2^10`, `sqrt(2)*3`, `15% of 80`, `120 + 10%`, `5!`, `0xff`. Enter để copy kết quả.
   - **Đổi đơn vị và hệ số:** `5 km to mi`, `72 f in c`, `1.5 gb to mb`, `100 km/h to mph`, `255 to hex`. Độ dài, khối lượng, thời gian, dữ liệu, thể tích, tốc độ, diện tích và nhiệt độ.
+  - **Hẹn giờ:** `timer 10m`, `timer 1h30`, `timer 90s`, `timer 25m trà` hoặc `timer 15:30` (đã qua giờ đó thì là ngày mai), tối đa 7 ngày. Kết quả đầu tiên cho biết thời lượng và giờ kêu; Enter để bắt đầu. Gõ `timer` không kèm gì thì hiện các hẹn giờ đang chạy, sắp kêu nhất ở trên; Enter trên một mục để hủy. Hết giờ, âm báo của Windows vang lên và Dynamic Island hiện thông báo kèm nhãn; nếu tắt Island, tắt thông báo của Island hoặc đang mở Island dưới con trỏ thì một thẻ thông báo hiện dưới top bar. Hẹn giờ hết hạn lúc máy ngủ sẽ báo ngay khi máy thức; hết hạn khi có app toàn màn hình thì đợi tới lúc bạn thoát app đó; hết hạn ở màn hình khóa thì kêu ngay và hiện lại sau khi mở khóa. Các hẹn giờ được lưu trong `%LOCALAPPDATA%\wdock\timers.txt`: wdock phải đang chạy mới báo được, hẹn giờ hết hạn lúc wdock đã tắt sẽ báo ở lần mở kế tiếp.
   - **Chuyển tới cửa sổ đang mở** khớp theo tiêu đề hoặc tên app.
   - **Tìm file và thư mục** theo tên trong mục gần đây (Recent) và các thư mục Desktop, Downloads, Documents, Pictures, Videos, Music (sâu ba cấp). Danh sách được lập khi mở launcher và giải phóng khi đóng; không có gì chạy nền để lập chỉ mục.
   - **Mở thẳng thứ bạn gõ:** URL (`github.com`, `localhost:3000`) hoặc đường dẫn (`C:\Windows`, `~/Downloads`, `%APPDATA%`).
@@ -181,7 +185,8 @@ Cửa sổ cài đặt có các tùy chọn:
 | Theme: theo Windows, tối, sáng | theo Windows |
 | Nền: trong mờ (acrylic) hoặc đặc | trong mờ |
 | Top bar: trên mọi màn hình hoặc chỉ màn hình chính | mọi màn hình |
-| Dock: ẩn khi có cửa sổ che, luôn tự ẩn, luôn hiện | ẩn khi bị che |
+| Dock: trên mọi màn hình (mỗi dock chỉ hiện cửa sổ của màn đó), chỉ màn hình chính, hoặc một dock đi theo chuột | mọi màn hình |
+| Ẩn dock: khi có cửa sổ che, luôn tự ẩn, luôn hiện | ẩn khi bị che |
 | Dynamic Island và equalizer chuyển động | bật, bật |
 
 Chạy lại bộ cài sẽ cập nhật wdock và hiện các thiết lập hiện tại, nên bạn cũng dùng nó để đổi thiết lập được. Chỉ những tùy chọn bạn đổi mới được ghi vào `config.toml`.
@@ -190,13 +195,13 @@ Chạy lại bộ cài sẽ cập nhật wdock và hiện các thiết lập hi�
 
 **Cập nhật:** khi mở cửa sổ cài đặt, bộ cài hỏi GitHub bản phát hành mới nhất. Nếu bản đó mới hơn bản nằm trong bộ cài, nút **Get wdock x.y.z (newer)** sẽ tải bộ cài mới, kiểm tra với `SHA256SUMS.txt` của bản phát hành rồi chạy nó. Không có mạng thì không hiện gì. Đây là lần gọi mạng duy nhất của bộ cài; bản thân wdock vẫn không gọi mạng, và chạy im lặng `/S` thì không kiểm tra.
 
-Để cài im lặng, chạy `wdock-setup-<version>.exe /S`, có thể thêm `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /AutoHide=smart|on|off`. Nếu cài im lặng bị lỗi, lý do được ghi vào `%TEMP%\wdock-setup.log`. Trình gỡ cũng nhận cờ `/S`.
+Để cài im lặng, chạy `wdock-setup-<version>.exe /S`, có thể thêm `/WithUsage /NoSignIn /NoStart /NoShortcut /NoIsland /NoEqualizer /Theme=auto|dark|light /Backdrop=acrylic|solid /TopBar=all|primary /Dock=all|primary|follow /AutoHide=smart|on|off`. Nếu cài im lặng bị lỗi, lý do được ghi vào `%TEMP%\wdock-setup.log`. Trình gỡ cũng nhận cờ `/S`.
 
 Bản phát hành còn có file zip dạng portable gồm `wdock.exe` và các script cài đặt.
 
 ### Từ mã nguồn
 
-Để build cần [Rust toolchain](https://rustup.rs) (stable, edition 2024). Cài đặt không cần quyền admin.
+Để build cần [Rust toolchain](https://rustup.rs) (stable, edition 2024) với target MSVC, mặc định của rustup trên Windows. Với toolchain GNU, bản setup vẫn build được nhưng không có giao diện control mới. Cài đặt không cần quyền admin.
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -249,7 +254,7 @@ Thay đổi tùy chọn không cần chạy lại trình cài đặt. Bấm vào
 
 - **Appearance:** giao diện, màu nhấn (System, Blue hoặc một màu có sẵn; giá trị `#RRGGBB` đặt trong file hiện là Custom), nền (backdrop) và độ đục của nền, font (kèm **Use font in Windows** / **Windows default font**), renderer (software hoặc GPU)
 - **Top bar:** hiện trên màn hình nào (tất cả, màn hình chính, các màn hình còn lại, hoặc chọn theo số khi có nhiều màn hình), chiều cao, đồng hồ 24 giờ hoặc 12 giờ, kiểu ngày, số icon tray hiện trước nút tràn
-- **Dock:** hiện trên màn hình nào (các lựa chọn như top bar, thêm một dock đi theo chuột), hiện cửa sổ nào (tất cả hoặc của màn hình đó), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
+- **Dock:** hiện trên màn hình nào (các lựa chọn như top bar, thêm một dock đi theo chuột), hiện cửa sổ nào (tất cả hoặc của màn hình đó; khi có dock trên mọi màn hình thì mặc định mỗi dock hiện cửa sổ của màn mình), tự ẩn, hiệu ứng hover (magnify hoặc glass), kích thước icon và kích thước khi hover
 - **Dynamic Island:** bật/tắt, hiện trên màn hình nào (mặc định giống top bar), kiểu (Island hoặc Notch) và độ rộng notch, thông báo trạng thái, hiệu ứng equalizer, nền chuyển động của lời bài hát, kệ file và thứ tự tab, lịch sử clipboard text trong RAM, thời lượng tập trung và nghỉ của Pomodoro
 - **Shortcuts:** bấm vào một dòng rồi nhấn tổ hợp phím mới (phải có Win, Ctrl hoặc Alt). **Esc** để hủy, **Del** để tắt phím tắt đó. Tổ hợp đã dùng cho phím tắt khác của wdock sẽ bị từ chối. Panel chỉ đọc phím gửi tới chính nó; wdock vẫn không dùng keyboard hook.
 - khởi động cùng Windows (một tác vụ theo người dùng tên `wdock`, cùng tác vụ mà trình cài đặt tạo)
@@ -269,7 +274,7 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 | `[performance]` | `renderer` = `"software"` (WARP, khoảng 10 MB, không đánh thức GPU rời) hoặc `"gpu"` |
 | `[topbar]` | `height` (30), `monitors` (`"all"`, `"primary"`, `"secondary"` cho mọi màn hình phụ, hoặc số thứ tự như `"2"`, đếm từ trái sang phải), `date_format`, `time_format` |
 | `[tray]` | `max_visible`: số icon trước nút tràn (12); `overflow`: các tên file chạy luôn bị đưa vào phần tràn |
-| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors` (giống top bar, hoặc `"follow"`: một dock duy nhất, chuyển sang màn hình nơi chuột chạm cạnh dưới), `windows`, `auto_hide`, `pinned` |
+| `[dock]` | `icon_size` (32), `hover_effect` (`"magnify"` hoặc `"glass"`), `hover_size` tùy chọn, `magnification` cũ (2.0), `monitors` (mặc định `"all"`; giống top bar, hoặc `"follow"`: một dock duy nhất, chuyển sang màn hình nơi chuột chạm cạnh dưới), `windows` (`"all"` hoặc `"this-monitor"`; bỏ trống thì là `"this-monitor"` khi có dock trên mọi màn hình, còn lại là `"all"`), `auto_hide`, `pinned` |
 | `[island]` | `enabled`, `style` (`"island"` hoặc `"notch"`), `notch_width` (200), `lyrics_background_motion`, `file_shelf`, `clipboard_history` (false, chỉ text trong RAM), `widget_order`, `pomodoro_work`, `pomodoro_break`, `notices`, `animate_equalizer`, `monitors` tùy chọn (giống top bar; bỏ trống thì theo top bar) |
 | `[game_mode]` | `always`, `never`: tên file chạy (`"cs2.exe"`) luôn bật hoặc không bao giờ bật game mode |
 | `[shortcuts]` | `launcher` (`"Win+Alt+Space"`), `overview` (`"Win+Alt+O"`), `clipboard` (`"Win+Alt+V"`), `bookmarks` (`"Win+Alt+J"`); `""` để tắt |
@@ -277,6 +282,8 @@ File cấu hình là `%APPDATA%\wdock\config.toml`, được tạo tự động 
 Để Windows cũng dùng font đó, mở wdock settings và bấm **Use font in Windows** (cần quyền admin; đăng xuất rồi đăng nhập lại để áp dụng). wdock thay các họ font Segoe UI và cài trước các file `.ttf`/`.otf` còn thiếu trong `%LOCALAPPDATA%\wdock\fonts`. **Windows default font** trả lại như cũ. SF Pro không được đóng gói sẵn vì Apple không cho phép phân phối lại; xem `fonts\README.md`.
 
 Khi chưa có danh sách ghim riêng, wdock nhập các app từ taskbar Windows theo thứ tự và sao chép shortcut vào thư mục dữ liệu của mình. Các thay đổi sau đó chỉ lưu vào `%LOCALAPPDATA%\wdock\pinned.txt`, không sửa taskbar Windows. Nếu nhập thất bại, wdock tạm dùng danh sách trong cấu hình và thử lại lần khởi động sau. Giao diện Windows dùng để nhập chưa được Microsoft công bố.
+
+Discord, Slack, GitHub Desktop và các app cập nhật bằng cách tạo thư mục phiên bản mới vẫn giữ nguyên chỗ trên dock. wdock ghim chúng theo ID trong Start menu nếu có; khi thư mục đã ghim không còn, ghim chuyển sang ID đó, hoặc sang thư mục cùng kiểu tên có phiên bản mới nhất. Nếu kết quả không rõ ràng, ghim tạm ẩn trong lần chạy đó, vẫn nằm trong `pinned.txt`, và lý do được ghi vào log.
 
 Trong **wdock settings**, chọn **Dock hover** để đổi giữa phóng to và Glass; dùng dấu −/+ ở **Icon size** và **Hover size** để chỉnh kích thước. Đơn vị là pixel độc lập DPI (Windows scale được áp dụng theo từng màn hình). Icon thường từ 16–96, icon khi hover tối đa 192 và không quá 3 lần kích thước thường. `hover_size` chỉ có tác dụng trong chế độ phóng to; khi chưa đặt, `magnification` cũ vẫn được tôn trọng.
 
@@ -287,6 +294,7 @@ Dữ liệu và log nằm trong `%LOCALAPPDATA%\wdock\`:
 | `logs\wdock.log`, `logs\wdock-guard.log` | log (xoay vòng khi vượt 2 MB) |
 | `pinned.txt` | app ghim, theo thứ tự trên dock |
 | `taskbar.txt` | trạng thái auto-hide gốc của explorer |
+| `running` | có mặt khi wdock đang chạy; nếu lần khởi động sau vẫn còn, `wdock.log` ghi rằng lần chạy trước bị kill hoặc crash |
 | `tray-hidden.txt`, `tray-shown.txt` | lựa chọn vị trí icon khay trong wdock |
 | `bookmarks.toml` | tham chiếu file/thư mục, mục ghim và nhóm; giữ `island-files.txt` cũ làm bản dự phòng khi chuyển dữ liệu |
 
@@ -342,7 +350,7 @@ Mã nguồn nằm trong `crates/wdock/src`:
 | `ui/` | các thanh Direct2D, dock, island, popup, lớp composition |
 | `platform/` | lớp bọc Win32, tray host, AppBar, sự kiện cửa sổ |
 | `services/` | âm thanh, mạng và Wi-Fi, nguồn, độ sáng, phiên media, bridge lời bài hát, chỉ mục app, icon |
-| `model/` | cấu hình, cửa sổ, khay, pin, tìm kiếm, Pomodoro, kệ file của Island |
+| `model/` | cấu hình, cửa sổ, khay, pin, tìm kiếm, Pomodoro, hẹn giờ, kệ file của Island |
 
 Ngoài crate: `crates/wdock-setup` (trình cài đặt), `extensions/` (bridge lời bài hát cho Spicetify và extension trình duyệt WDock Lyrics), `scripts/` (cài, gỡ, font Windows). Agent lập trình nên đọc [AGENTS.md](AGENTS.md) trước.
 

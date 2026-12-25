@@ -12,6 +12,9 @@ use crate::ui::bar::PaintCx;
 
 pub const UI_FONT: PCWSTR = w!("Segoe UI Variable Text");
 pub const ICON_FONT: PCWSTR = w!("Segoe Fluent Icons");
+/// Windows 11 ships the icons in Segoe Fluent Icons; Windows 10 only has the
+/// older Segoe MDL2 Assets, which holds the same glyphs for what wdock uses.
+const MDL2_ICON_FONT: PCWSTR = w!("Segoe MDL2 Assets");
 
 /// Families `font = "auto"` tries in order; the first installed one wins.
 const AUTO_FAMILIES: [&str; 4] = ["SF Pro Text", "SF Pro", "SF Pro Display", "Segoe UI Variable Text"];
@@ -98,6 +101,8 @@ pub fn format_px(
     let family = if family == UI_FONT {
         resolved = ui_family(dwrite);
         PCWSTR(resolved.as_ptr())
+    } else if family == ICON_FONT && !font_installed(dwrite, "Segoe Fluent Icons") {
+        MDL2_ICON_FONT
     } else {
         family
     };

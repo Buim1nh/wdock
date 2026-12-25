@@ -21,6 +21,7 @@ use crate::ui::bar::{self, Button, PaintCx, View};
 use crate::ui::gfx::{rect, rounded};
 use crate::ui::glyphs;
 use crate::ui::popup;
+use crate::ui::popups::app_volume_panel::{AppVolumeHit, AppVolumePanel};
 use crate::ui::popups::wifi_panel::{Outcome, WifiHit, WifiPanel};
 use crate::ui::popups::bluetooth_panel::{BluetoothHit, BluetoothPanel};
 use crate::ui::text;
@@ -37,6 +38,7 @@ const POWER_BUTTON: f32 = 38.0;
 const INFO_LINE: f32 = 22.0;
 /// Device rows: endpoint name over the device name.
 const OUTPUT_ROW: f32 = 38.0;
+const APPS_ROW: f32 = 26.0;
 const SETTINGS_ROW: f32 = 36.0;
 const GAP: f32 = 10.0;
 const TIMER_CONFIRM: usize = 1;
@@ -92,6 +94,8 @@ enum Hit {
     Volume,
     OutputToggle,
     Output(usize),
+    AppsToggle,
+    AppVolume(AppVolumeHit),
     /// The slider for `status.displays[i]`.
     Brightness(usize),
     Battery,
@@ -141,6 +145,8 @@ pub struct QuickSettingsView {
     outputs_open: bool,
     inputs: Vec<Output>,
     inputs_open: bool,
+    /// The apps playing sound; `Some` (and listening) only while expanded.
+    apps: Option<AppVolumePanel>,
     /// The Wi-Fi list; `Some` (and scanning) only while expanded.
     wifi: Option<WifiPanel>,
     expanded: Option<Panel>,
@@ -186,6 +192,7 @@ impl QuickSettingsView {
             outputs_open: false,
             inputs: services::microphone_inputs(),
             inputs_open: false,
+            apps: None,
             wifi: None,
             expanded: None,
             wifi_progress: 0.0,
@@ -274,6 +281,14 @@ impl QuickSettingsView {
                 }
                 y += GAP * s;
             }
+            if self.apps.as_ref().is_none_or(AppVolumePanel::available) {
+                self.targets.push((Hit::AppsToggle, rect(left, y, right, y + APPS_ROW * s)));
+                y += APPS_ROW * s;
+                if let Some(apps) = &mut self.apps {
+                    y = apps.layout(left, right, y + 4.0 * s, s);
+                }
+                y += GAP * s;
+            }
         }
         if self.status.microphone.is_some() {
             slider(Hit::Microphone, &mut y, &mut self.targets, &mut self.tracks);
@@ -326,10 +341,19 @@ impl QuickSettingsView {
             && let Some(hit) = self.bluetooth.as_ref().and_then(|b| b.hit(x, y)) {
             return Some(Hit::BluetoothPanel(hit));
         }
+        if let Some(hit) = self.shown_apps().and_then(|a| a.hit(x, y)) {
+            return Some(Hit::AppVolume(hit));
+        }
         self.targets
             .iter()
             .find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             .map(|(hit, _)| *hit)
+    }
+
+    /// The app list while it is on screen: not without an output device or
+    /// when Windows gives no sessions.
+    fn shown_apps(&self) -> Option<&AppVolumePanel> {
+        self.apps.as_ref().filter(|a| self.status.volume.is_some() && a.available())
     }
 
     fn slider_value(&self, slider: Hit) -> f32 {
@@ -381,6 +405,10 @@ impl QuickSettingsView {
         bar::close(self.hwnd);
     }
 
+    fn dragging(&self) -> bool {
+        self.drag.is_some() || self.apps.as_ref().is_some_and(AppVolumePanel::dragging)
+    }
+
     fn popup_top(&self) -> i32 {
         let top = self.anchor.bottom + (6.0 * self.scale).round() as i32;
         self.monitor.map_or(top, |m| top.clamp(m.top, (m.bottom - (80.0 * self.scale) as i32).max(m.top)))
@@ -420,6 +448,7 @@ impl View for QuickSettingsView {
 
     fn destroy(&mut self) {
         services::quick_controls::watch(None, 0);
+        self.apps = None;
     }
 
     fn window_corner_radius(&self) -> Option<f32> { Some(PANEL_RADIUS) }
@@ -442,6 +471,7 @@ impl View for QuickSettingsView {
 
     fn model_changed(&mut self) -> bool {
         let wifi_changed = self.wifi.as_mut().is_some_and(WifiPanel::refresh);
+        let apps_changed = self.apps.as_mut().is_some_and(AppVolumePanel::refresh);
         let before_bluetooth = self.bluetooth_status.clone();
         if let Some(probe) = &self.bluetooth_probe {
             let snapshot = probe.snapshot();
@@ -455,7 +485,7 @@ impl View for QuickSettingsView {
             self.bluetooth_status = bluetooth.snapshot().clone();
         }
         let status = services::status();
-        if status == self.status && !wifi_changed && !bluetooth_changed && self.bluetooth_status == before_bluetooth {
+        if status == self.status && !wifi_changed && !apps_changed && !bluetooth_changed && self.bluetooth_status == before_bluetooth {
             return false;
         }
         if let Some(wifi) = &mut self.wifi {
@@ -465,6 +495,10 @@ impl View for QuickSettingsView {
             self.outputs = services::audio_outputs();
             self.inputs = services::microphone_inputs();
         }
+        if (status.audio_devices, status.audio_device) != (self.status.audio_devices, self.status.audio_device)
+            && let Some(apps) = &self.apps {
+                apps.rebind();
+            }
         self.status = status;
         self.layout();
         true
@@ -557,7 +591,13 @@ impl View for QuickSettingsView {
                     text::draw(cx, glyphs::CHEVRON_DOWN, &icon, chevron, down);
                     text::draw(cx, glyphs::CHEVRON_UP, &icon, chevron, up);
                 }
-                Hit::Wifi(_) | Hit::BluetoothPanel(_) => {}
+                Hit::Wifi(_) | Hit::BluetoothPanel(_) | Hit::AppVolume(_) => {}
+                Hit::AppsToggle => {
+                    let color = if self.hot == Some(hit) { theme.text } else { theme.text_dim };
+                    text::draw(cx, "App volume", &normal, rect(r.left, r.top, r.right - 22.0 * s, r.bottom), color);
+                    let chevron = if self.apps.is_some() { glyphs::CHEVRON_UP } else { glyphs::CHEVRON_DOWN };
+                    text::draw(cx, chevron, &icon, rect(r.right - 20.0 * s, r.top, r.right, r.bottom), color);
+                }
                 Hit::ProjectionMode(i) => {
                     if self.hot == Some(hit) { fill(r, 8.0*s, theme.hover); }
                     let labels = ["PC screen only", "Duplicate", "Extend", "Second screen only"];
@@ -707,6 +747,11 @@ impl View for QuickSettingsView {
             unsafe { cx.dc.PopAxisAlignedClip(); }
         }
 
+        let volume = self.status.volume.is_some();
+        if let Some(apps) = self.apps.as_mut().filter(|a| volume && a.available()) {
+            apps.paint(cx, if let Some(Hit::AppVolume(hit)) = self.hot { Some(hit) } else { None });
+        }
+
         let info_top = self.targets.last().map_or(0.0, |(_, r)| r.bottom);
         let info = rect(0.0, info_top, cx.width, info_top + INFO_LINE * s);
         let color = if self.confirm.is_some() { theme.accent } else { theme.text_dim };
@@ -725,17 +770,26 @@ impl View for QuickSettingsView {
             self.drag_to(x);
             return true;
         }
+        if let Some(apps) = self.apps.as_mut().filter(|a| a.dragging()) {
+            apps.drag_to(x, self.scale);
+            return true;
+        }
         let hot = self.hit(x, y);
         std::mem::replace(&mut self.hot, hot) != hot
     }
 
     fn mouse_leave(&mut self) -> bool {
-        self.drag.is_none() && self.hot.take().is_some()
+        !self.dragging() && self.hot.take().is_some()
     }
 
     fn mouse_down(&mut self, x: f32, y: f32, button: Button) -> bool {
         if button != Button::Left {
             return false;
+        }
+        if let Some(Hit::AppVolume(hit)) = self.hit(x, y) {
+            let dragging = self.apps.as_mut().is_some_and(|a| a.press(hit, x, self.scale));
+            if dragging { unsafe { SetCapture(self.hwnd) }; }
+            return dragging;
         }
         let Some(slider @ (Hit::Volume | Hit::Microphone | Hit::Brightness(_))) = self.hit(x, y) else {
             return false;
@@ -754,10 +808,19 @@ impl View for QuickSettingsView {
             }
             return true;
         }
+        if self.apps.as_mut().is_some_and(AppVolumePanel::end_drag) {
+            let _ = unsafe { ReleaseCapture() };
+            return true;
+        }
         if button != Button::Left {
             return false;
         }
-        match self.hit(x, y) {
+        let hit = self.hit(x, y);
+        let over_app = if let Some(Hit::AppVolume(hit)) = hit { Some(hit) } else { None };
+        if self.apps.as_mut().is_some_and(|a| a.release(over_app)) {
+            return true;
+        }
+        match hit {
             Some(Hit::Network) => {
                 self.toggle_panel(Panel::Wifi);
             }
@@ -819,6 +882,13 @@ impl View for QuickSettingsView {
                 self.outputs_open = false;
                 self.layout();
             }
+            Some(Hit::AppsToggle) => {
+                self.apps = match self.apps {
+                    Some(_) => None,
+                    None => Some(AppVolumePanel::open(self.hwnd, self.scale)),
+                };
+                self.layout();
+            }
             Some(Hit::Mute) => {
                 services::set_muted(!self.status.volume.is_some_and(|v| v.muted));
             }
@@ -859,6 +929,11 @@ impl View for QuickSettingsView {
             let changed = bluetooth.wheel(delta);
             if changed { self.layout(); }
             if changed { return true; }
+        }
+        // The wheel scrolls a long list before the panel around it.
+        if self.shown_apps().is_some_and(|a| a.contains(x, content_y)) && self.apps.as_mut().is_some_and(|a| a.wheel(delta)) {
+            self.layout();
+            return true;
         }
         match self.hit(x, y) {
             Some(Hit::Volume | Hit::Mute) => services::nudge_volume(step),
@@ -908,7 +983,7 @@ impl View for QuickSettingsView {
     }
 
     fn deactivated(&mut self) -> bool {
-        self.drag.is_none()
+        !self.dragging()
     }
 }
 
@@ -935,6 +1010,56 @@ mod tests {
             assert!(view.targets.iter().any(|(hit, _)| *hit == Hit::MicMute));
             assert!(view.targets.iter().any(|(hit, _)| *hit == Hit::Camera));
         }
+    }
+
+    #[test]
+    fn app_volume_list_fits_below_the_sound_slider_at_fractional_dpi() {
+        for scale in [1.0, 1.25, 1.5] {
+            let mut view = QuickSettingsView::with_monitor(RECT::default(), scale, None);
+            view.status.volume = Some(services::Volume { level: 0.5, muted: false });
+            view.status.microphone = view.status.volume;
+            view.layout();
+            let collapsed = view.height;
+            let find = |view: &QuickSettingsView, hit| view.targets.iter().find(|(h, _)| *h == hit).map(|(_, r)| *r);
+            view.apps = Some(AppVolumePanel::fixture(9));
+            view.layout();
+            // Five rows; the rest scroll.
+            assert!((view.height - collapsed - (5.0 * 46.0 + 4.0) * scale).abs() < 0.01);
+            let toggle = find(&view, Hit::AppsToggle).expect("app volume row");
+            assert!(toggle.top >= find(&view, Hit::Volume).expect("sound slider").bottom);
+            let x = 60.0 * scale;
+            assert_eq!(view.hit(x, toggle.bottom + 34.0 * scale), Some(Hit::AppVolume(AppVolumeHit::Slider(0))));
+            assert_eq!(view.hit(280.0 * scale, toggle.bottom + (4.0 + 4.0 * 46.0 + 23.0) * scale), Some(Hit::AppVolume(AppVolumeHit::Mute(4))));
+            let below = find(&view, Hit::InputToggle).expect("microphone row");
+            assert!(below.top >= toggle.bottom + (4.0 + 5.0 * 46.0) * scale);
+            // The wheel moves the list first, then the panel (which fits here).
+            assert!(view.wheel(x, toggle.bottom + 34.0 * scale, -120));
+            assert_eq!(view.hit(x, toggle.bottom + 34.0 * scale), Some(Hit::AppVolume(AppVolumeHit::Slider(1))));
+        }
+    }
+
+    #[test]
+    fn app_volume_hides_without_sessions_or_output() {
+        use crate::services::audio::sessions::State;
+
+        let mut view = QuickSettingsView::with_monitor(RECT::default(), 1.0, None);
+        let shown = |view: &QuickSettingsView| view.targets.iter().any(|(h, _)| *h == Hit::AppsToggle);
+        view.status.volume = Some(services::Volume { level: 0.5, muted: false });
+        view.layout();
+        assert!(shown(&view));
+        let mut apps = AppVolumePanel::fixture(3);
+        apps.set_state(State::Unavailable);
+        view.apps = Some(apps);
+        view.layout();
+        assert!(!shown(&view) && view.shown_apps().is_none());
+        view.apps = Some(AppVolumePanel::fixture(3));
+        view.layout();
+        assert!(shown(&view) && view.shown_apps().is_some());
+        view.status.volume = None;
+        view.layout();
+        assert!(!shown(&view) && view.shown_apps().is_none());
+        view.destroy();
+        assert!(view.apps.is_none());
     }
 
     #[test]

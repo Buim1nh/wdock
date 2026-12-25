@@ -1,0 +1,5 @@
+# Link the Visual C++ runtime into the exe: wdock then runs on a PC without the
+# redistributable, and installers updating vcruntime140.dll have no reason to
+# close it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
