@@ -193,6 +193,12 @@ fn process_table() -> Vec<(u32, u32)> {
     table
 }
 
+/// The process that started this one, if the system still lists it.
+pub fn parent_process_id() -> Option<u32> {
+    let own = std::process::id();
+    process_table().into_iter().find(|&(pid, _)| pid == own).map(|(_, parent)| parent)
+}
+
 /// Every process started, directly or not, by `root`, deepest first.
 fn descendants(root: u32) -> Vec<u32> {
     let table = process_table();

@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY,
-    WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WM_ENDSESSION, WM_HOTKEY, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{Result, w};
@@ -41,6 +41,7 @@ use windows::core::{Result, w};
 use crate::Mode;
 use crate::explorer;
 use crate::instance::SingleInstance;
+use crate::lifecycle;
 use crate::model::config::{self, AutoHide, Config, MonitorScope, ShortcutsConfig};
 use crate::model::search::Tool;
 use crate::model::shortcuts;
@@ -702,6 +703,10 @@ pub fn run(mode: Mode) -> Result<()> {
         log::warn!("another wdock shell is already running; exiting");
         return Ok(());
     };
+    lifecycle::started();
+    if mode == Mode::Shell {
+        lifecycle::watch_guard();
+    }
 
     if let Err(err) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
         log::warn!("could not set per-monitor DPI awareness: {err}");
@@ -797,6 +802,7 @@ pub fn run(mode: Mode) -> Result<()> {
         }
     });
     explorer::restore_taskbar();
+    lifecycle::ended();
     // Hand tray icons back to explorer's taskbar.
     drop(tray);
     unsafe { windows::Win32::System::Ole::OleUninitialize(); }
@@ -1151,6 +1157,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_QUERYENDSESSION => {
             explorer::restore_taskbar();
             LRESULT(1)
+        }
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                lifecycle::ended();
+            }
+            LRESULT(0)
         }
         WM_APP_NOTIFY => {
             with_shell(|shell| shell.notify_bars());
