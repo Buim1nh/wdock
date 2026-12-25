@@ -294,6 +294,7 @@ Dữ liệu và log nằm trong `%LOCALAPPDATA%\wdock\`:
 | `logs\wdock.log`, `logs\wdock-guard.log` | log (xoay vòng khi vượt 2 MB) |
 | `pinned.txt` | app ghim, theo thứ tự trên dock |
 | `taskbar.txt` | trạng thái auto-hide gốc của explorer |
+| `running` | có mặt khi wdock đang chạy; nếu lần khởi động sau vẫn còn, `wdock.log` ghi rằng lần chạy trước bị kill hoặc crash |
 | `tray-hidden.txt`, `tray-shown.txt` | lựa chọn vị trí icon khay trong wdock |
 | `bookmarks.toml` | tham chiếu file/thư mục, mục ghim và nhóm; giữ `island-files.txt` cũ làm bản dự phòng khi chuyển dữ liệu |
 

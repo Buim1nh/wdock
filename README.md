@@ -298,6 +298,7 @@ State and logs live in `%LOCALAPPDATA%\wdock\`:
 | `tray-hidden.txt`, `tray-shown.txt` | explicit tray icon placement choices |
 | `bookmarks.toml` | file/folder references, pins and groups; the old `island-files.txt` is kept as a migration backup |
 | `taskbar.txt` | explorer's original auto-hide state |
+| `running` | exists while wdock runs; if it is still there at the next start, `wdock.log` says the last run was killed or crashed |
 
 ## Troubleshooting
 

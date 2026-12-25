@@ -6,6 +6,7 @@ mod dev;
 mod explorer;
 mod guard;
 mod instance;
+mod lifecycle;
 mod logging;
 mod model;
 mod paths;
